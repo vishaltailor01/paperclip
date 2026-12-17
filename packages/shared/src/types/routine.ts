@@ -1,6 +1,8 @@
 import type {
   IssueOriginKind,
   IssuePriority,
+  RoutineActivityGatePolicy,
+  RoutineActivityGateScope,
   RoutineCatchUpPolicy,
   RoutineConcurrencyPolicy,
   RoutineStatus,
@@ -9,6 +11,25 @@ import type {
   RoutineVariableType,
 } from "../constants.js";
 import type { EnvBinding } from "./secrets.js";
+import type { ExecutionWorkspaceMode, IssueExecutionWorkspaceSettings } from "./workspace-runtime.js";
+
+export interface RoutineDescriptionDocument {
+  id: string;
+  companyId: string;
+  routineId: string;
+  key: "description";
+  title: string | null;
+  format: "markdown";
+  body: string;
+  latestRevisionId: string | null;
+  latestRevisionNumber: number;
+  createdByAgentId: string | null;
+  createdByUserId: string | null;
+  updatedByAgentId: string | null;
+  updatedByUserId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
 
 export interface RoutineProjectSummary {
   id: string;
@@ -52,6 +73,8 @@ export interface Routine {
   id: string;
   companyId: string;
   projectId: string | null;
+  configurationWarnings?: import("../runner-configuration-warnings.js").AgentConfigurationWarning[];
+  folderId?: string | null;
   goalId: string | null;
   parentIssueId: string | null;
   title: string;
@@ -61,12 +84,17 @@ export interface Routine {
   status: string;
   concurrencyPolicy: string;
   catchUpPolicy: string;
+  activityGatePolicy: string;
+  activityGateScope: string;
+  originKind?: string;
+  originId?: string | null;
   variables: RoutineVariable[];
   env?: RoutineEnvConfig | null;
   latestRevisionId: string | null;
   latestRevisionNumber: number;
   createdByAgentId: string | null;
   createdByUserId: string | null;
+  responsibleUserId: string | null;
   updatedByAgentId: string | null;
   updatedByUserId: string | null;
   lastTriggeredAt: Date | null;
@@ -101,11 +129,17 @@ export interface RoutineRevisionSnapshotRoutineV1 {
   status: RoutineStatus;
   concurrencyPolicy: RoutineConcurrencyPolicy;
   catchUpPolicy: RoutineCatchUpPolicy;
+  activityGatePolicy: RoutineActivityGatePolicy;
+  activityGateScope: RoutineActivityGateScope;
+  originKind?: string;
+  originId?: string | null;
   variables: RoutineVariable[];
   env: RoutineEnvConfig | null;
+  responsibleUserId: string | null;
 }
 
 export interface RoutineRevisionSnapshotTriggerV1 {
+  setupPending?: boolean;
   id: string;
   kind: RoutineTriggerKind;
   label: string | null;
@@ -141,6 +175,14 @@ export interface RoutineRevision {
   createdAt: Date;
 }
 
+export interface RoutineWebhookDelivery {
+  status: "received" | "rejected";
+  receivedAt: string;
+  test: boolean;
+  /** While testing, the last real (non-test) delivery, restored when testing ends. */
+  previous?: RoutineWebhookDelivery | null;
+}
+
 export interface RoutineTrigger {
   id: string;
   companyId: string;
@@ -153,6 +195,10 @@ export interface RoutineTrigger {
   nextRunAt: Date | null;
   lastFiredAt: Date | null;
   publicId: string | null;
+  webhookUrl?: string | null;
+  setupPending?: boolean;
+  archived?: boolean;
+  lastWebhookDelivery?: RoutineWebhookDelivery | null;
   secretId: string | null;
   signingMode: string | null;
   replayWindowSec: number | null;
@@ -177,6 +223,7 @@ export interface RoutineRun {
   routineRevisionId?: string | null;
   idempotencyKey: string | null;
   triggerPayload: Record<string, unknown> | null;
+  createdByRunId?: string | null;
   dispatchFingerprint: string | null;
   linkedIssueId: string | null;
   coalescedIntoRunId: string | null;
@@ -192,9 +239,12 @@ export interface RoutineTriggerSecretMaterial {
 }
 
 export interface RoutineDetail extends Routine {
+  /** Actor-specific affordance. The update route remains authoritative. */
+  canChangeResponsibleUser?: boolean;
   project: RoutineProjectSummary | null;
   assignee: RoutineAgentSummary | null;
   parentIssue: RoutineIssueSummary | null;
+  descriptionDocument?: RoutineDescriptionDocument | null;
   triggers: RoutineTrigger[];
   recentRuns: RoutineRunSummary[];
   activeIssue: RoutineIssueSummary | null;
@@ -211,8 +261,18 @@ export interface RoutineExecutionIssueOrigin {
   runId: string | null;
 }
 
+export interface RoutineRunWorkspaceContext {
+  projectId?: string | null;
+  projectWorkspaceId?: string | null;
+  executionWorkspaceId?: string | null;
+  executionWorkspacePreference?: ExecutionWorkspaceMode | null;
+  executionWorkspaceSettings?: IssueExecutionWorkspaceSettings | null;
+}
+
 export interface RoutineListItem extends Routine {
   triggers: Pick<RoutineTrigger, "id" | "kind" | "label" | "enabled" | "cronExpression" | "timezone" | "nextRunAt" | "lastFiredAt" | "lastResult">[];
   lastRun: RoutineRunSummary | null;
   activeIssue: RoutineIssueSummary | null;
 }
+
+export type RoutineAutocompleteItem = Pick<Routine, "id" | "title" | "status">;

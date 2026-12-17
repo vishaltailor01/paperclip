@@ -1,3 +1,4 @@
+import { uiStyle } from "@/lib/ui-refresh";
 import { useId, useState, type ReactNode } from "react";
 import {
   ChevronDown,
@@ -62,39 +63,39 @@ const TONE_TOKENS: Record<SystemNoticeTone, ToneTokens> = {
   },
   info: {
     container:
-      "border-sky-300/70 bg-sky-50/70 dark:border-sky-500/30 dark:bg-sky-500/10",
-    iconWrap: "bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-200",
+      uiStyle("border-sky-300/70 bg-sky-50/70 dark:border-sky-500/30 dark:bg-sky-500/10", "border-info/50 bg-info-surface"),
+    iconWrap: uiStyle("bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-200", "bg-info-surface text-info"),
     icon: Info,
-    iconClass: "text-sky-700 dark:text-sky-300",
-    label: "text-sky-800 dark:text-sky-200",
-    divider: "border-sky-300/50 dark:border-sky-500/30",
+    iconClass: uiStyle("text-sky-700 dark:text-sky-300", "text-info"),
+    label: uiStyle("text-sky-800 dark:text-sky-200", "text-info"),
+    divider: uiStyle("border-sky-300/50 dark:border-sky-500/30", "border-info/30"),
   },
   success: {
     container:
-      "border-emerald-300/70 bg-emerald-50/70 dark:border-emerald-500/30 dark:bg-emerald-500/10",
-    iconWrap: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-200",
+      uiStyle("border-emerald-300/70 bg-emerald-50/70 dark:border-emerald-500/30 dark:bg-emerald-500/10", "border-success/50 bg-success-surface"),
+    iconWrap: uiStyle("bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-200", "bg-success-surface text-success"),
     icon: CircleCheck,
-    iconClass: "text-emerald-700 dark:text-emerald-300",
-    label: "text-emerald-800 dark:text-emerald-200",
-    divider: "border-emerald-300/50 dark:border-emerald-500/30",
+    iconClass: uiStyle("text-emerald-700 dark:text-emerald-300", "text-success"),
+    label: uiStyle("text-emerald-800 dark:text-emerald-200", "text-success"),
+    divider: uiStyle("border-emerald-300/50 dark:border-emerald-500/30", "border-success/30"),
   },
   warning: {
     container:
-      "border-amber-300/70 bg-amber-50/80 dark:border-amber-500/30 dark:bg-amber-500/10",
-    iconWrap: "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200",
+      uiStyle("border-amber-300/70 bg-amber-50/80 dark:border-amber-500/30 dark:bg-amber-500/10", "border-warning/50 bg-warning-surface"),
+    iconWrap: uiStyle("bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200", "bg-warning-surface text-warning"),
     icon: TriangleAlert,
-    iconClass: "text-amber-700 dark:text-amber-300",
-    label: "text-amber-900 dark:text-amber-200",
-    divider: "border-amber-300/60 dark:border-amber-500/30",
+    iconClass: uiStyle("text-amber-700 dark:text-amber-300", "text-warning"),
+    label: uiStyle("text-amber-900 dark:text-amber-200", "text-warning"),
+    divider: uiStyle("border-amber-300/60 dark:border-amber-500/30", "border-warning/30"),
   },
   danger: {
     container:
-      "border-red-400/60 bg-red-50/80 dark:border-red-500/35 dark:bg-red-500/10",
-    iconWrap: "bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-200",
+      uiStyle("border-red-400/60 bg-red-50/80 dark:border-red-500/35 dark:bg-red-500/10", "border-destructive/30 bg-danger-surface"),
+    iconWrap: uiStyle("bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-200", "bg-danger-surface text-destructive"),
     icon: OctagonAlert,
-    iconClass: "text-red-700 dark:text-red-300",
-    label: "text-red-900 dark:text-red-200",
-    divider: "border-red-400/50 dark:border-red-500/30",
+    iconClass: uiStyle("text-red-700 dark:text-red-300", "text-destructive"),
+    label: uiStyle("text-red-900 dark:text-red-200", "text-destructive"),
+    divider: uiStyle("border-red-400/50 dark:border-red-500/30", "border-destructive/30"),
   },
 };
 
@@ -113,8 +114,8 @@ function formatTimestamp(ts: string) {
 
 function MetadataRow({ row, tone }: { row: SystemNoticeMetadataRow; tone: ToneTokens }) {
   return (
-    <div className="grid grid-cols-[7.5rem_1fr] gap-x-3 gap-y-0.5 px-3 py-1.5 text-xs">
-      <div className="truncate text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">
+    <div className="grid grid-cols-(--gtc-8) gap-x-3 gap-y-0.5 px-3 py-1.5 text-xs">
+      <div className="truncate text-(length:--text-micro) font-medium uppercase tracking-(--tracking-label) text-muted-foreground">
         {row.label}
       </div>
       <div className="min-w-0 break-words text-foreground/90">
@@ -124,7 +125,7 @@ function MetadataRow({ row, tone }: { row: SystemNoticeMetadataRow; tone: ToneTo
               return <span>{row.value}</span>;
             case "code":
               return (
-                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/80">
+                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-(length:--text-micro) text-foreground/80">
                   {row.value}
                 </code>
               );
@@ -187,14 +188,14 @@ function MetadataRow({ row, tone }: { row: SystemNoticeMetadataRow; tone: ToneTo
                 return (
                   <a
                     href={row.href}
-                    className="inline-flex items-center gap-2 rounded-sm font-mono text-[11px] underline-offset-2 hover:underline"
+                    className="inline-flex items-center gap-2 rounded-sm font-mono text-(length:--text-micro) underline-offset-2 hover:underline"
                   >
                     {inner}
                   </a>
                 );
               }
               return (
-                <span className="inline-flex items-center gap-2 font-mono text-[11px]">
+                <span className="inline-flex items-center gap-2 font-mono text-(length:--text-micro)">
                   {inner}
                 </span>
               );
@@ -202,6 +203,38 @@ function MetadataRow({ row, tone }: { row: SystemNoticeMetadataRow; tone: ToneTo
           }
         })()}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The structured metadata rows shared by the boxed SystemNotice details panel
+ * and the chat shell's expandable system row (TaskChatSystemNotice, PAP-443).
+ */
+export function SystemNoticeMetadataSections({
+  sections,
+  tone = "neutral",
+}: {
+  sections: SystemNoticeMetadataSection[];
+  tone?: SystemNoticeTone;
+}) {
+  const tokens = TONE_TOKENS[tone];
+  return (
+    <div className="divide-y divide-border/50 px-1 py-1">
+      {sections.map((section, sectionIdx) => (
+        <div key={sectionIdx} className="py-1.5 first:pt-2 last:pb-2">
+          {section.title ? (
+            <div className="px-3 pb-1 pt-0.5 text-(length:--text-nano) font-semibold uppercase tracking-(--tracking-caps) text-muted-foreground">
+              {section.title}
+            </div>
+          ) : null}
+          <div>
+            {section.rows.map((row, rowIdx) => (
+              <MetadataRow key={rowIdx} row={row} tone={tokens} />
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -236,7 +269,7 @@ export function SystemNotice({
       role="status"
       aria-label={resolvedLabel}
       className={cn(
-        "relative w-full overflow-hidden rounded-lg border text-sm shadow-[0_1px_0_rgba(15,23,42,0.02)]",
+        "relative w-full overflow-hidden rounded-lg border text-sm shadow-(--shadow-extract-8)",
         tokens.container,
         className,
       )}
@@ -252,7 +285,7 @@ export function SystemNotice({
           <ToneIcon className={cn("h-4 w-4", tokens.iconClass)} />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-semibold uppercase tracking-[0.14em]">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-(length:--text-micro) font-semibold uppercase tracking-(--tracking-eyebrow)">
             <span className={tokens.label}>{resolvedLabel}</span>
             {source ? (
               <>
@@ -280,7 +313,7 @@ export function SystemNotice({
               </>
             ) : null}
           </div>
-          <div className="mt-1 break-words text-[14px] leading-6 text-foreground">{body}</div>
+          <div className="mt-1 break-words text-sm leading-6 text-foreground">{body}</div>
         </div>
         {hasDetails ? (
           <button
@@ -289,7 +322,7 @@ export function SystemNotice({
             aria-expanded={open}
             aria-controls={detailsId}
             className={cn(
-              "ml-1 inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-transparent px-2 text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground transition-[background-color,border-color,color]",
+              "ml-1 inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-transparent px-2 text-(length:--text-micro) font-medium uppercase tracking-(--tracking-eyebrow) text-muted-foreground transition-(--tp-background-color-border-color-color)",
               "hover:border-border/70 hover:bg-background/70 hover:text-foreground",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
             )}
@@ -312,22 +345,7 @@ export function SystemNotice({
             tokens.divider,
           )}
         >
-          <div className="divide-y divide-border/50 px-1 py-1">
-            {metadata!.map((section, sectionIdx) => (
-              <div key={sectionIdx} className="py-1.5 first:pt-2 last:pb-2">
-                {section.title ? (
-                  <div className="px-3 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    {section.title}
-                  </div>
-                ) : null}
-                <div>
-                  {section.rows.map((row, rowIdx) => (
-                    <MetadataRow key={rowIdx} row={row} tone={tokens} />
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
+          <SystemNoticeMetadataSections sections={metadata!} tone={tone} />
         </div>
       ) : null}
     </section>

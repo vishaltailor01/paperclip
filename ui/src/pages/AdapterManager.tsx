@@ -4,6 +4,7 @@
  * Adapters are simpler than plugins: no workers, no events, no manifests.
  * They just register a ServerAdapterModule that provides model discovery and execution.
  */
+import { uiStyle } from "@/lib/ui-refresh";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Cpu, Plus, Power, Trash2, FolderOpen, Package, RefreshCw, Download } from "lucide-react";
@@ -72,31 +73,34 @@ function AdapterRow({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className={cn("font-medium", adapter.disabled && "text-muted-foreground line-through")}>
-              {adapter.label || getAdapterLabel(adapter.type)}
+              {/* The server reports label = raw type id, so prefer the display
+                  registry's human label; keep a real self-reported label if an
+                  external adapter ever provides one. */}
+              {adapter.label && adapter.label !== adapter.type ? adapter.label : getAdapterLabel(adapter.type)}
             </span>
             <Badge variant="outline">{adapter.source === "external" ? "External" : "Built-in"}</Badge>
             {adapter.source === "external" && (
               adapter.isLocalPath
-                ? <span title="Installed from local path"><FolderOpen className="h-4 w-4 text-amber-500" /></span>
-                : <span title="Installed from npm"><Package className="h-4 w-4 text-red-500" /></span>
+                ? <span title="Installed from local path"><FolderOpen className={uiStyle("h-4 w-4 text-amber-500", "h-4 w-4 text-warning")} /></span>
+                : <span title="Installed from npm"><Package className={uiStyle("h-4 w-4 text-red-500", "h-4 w-4 text-destructive")} /></span>
             )}
             {adapter.version && (
-              <Badge variant="secondary" className="font-mono text-[10px]">
+              <Badge variant="secondary" className="font-mono text-(length:--text-nano)">
                 v{adapter.version}
               </Badge>
             )}
             {adapter.overriddenBuiltin && (
-              <Badge variant="secondary" className="text-blue-600 border-blue-400">
+              <Badge variant="secondary" className={uiStyle("text-blue-600 border-blue-400", "text-info border-info/30")}>
                 Overrides built-in
               </Badge>
             )}
             {overriddenBy && (
-              <Badge variant="secondary" className="text-blue-600 border-blue-400">
+              <Badge variant="secondary" className={uiStyle("text-blue-600 border-blue-400", "text-info border-info/30")}>
                 Overridden by {overriddenBy}
               </Badge>
             )}
             {adapter.disabled && (
-              <Badge variant="secondary" className="text-amber-600 border-amber-400">
+              <Badge variant="secondary" className={uiStyle("text-amber-600 border-amber-400", "text-warning border-warning/30")}>
                 {disabledBadgeLabel ?? "Hidden from menus"}
               </Badge>
             )}
@@ -144,7 +148,7 @@ function AdapterRow({
             disabled={isToggling}
             onClick={() => onToggle(adapter.type, !adapter.disabled)}
           >
-            <Power className={cn("h-4 w-4", !adapter.disabled ? "text-green-600" : "text-muted-foreground")} />
+            <Power className={cn("h-4 w-4", !adapter.disabled ? uiStyle("text-green-600", "text-success") : "text-muted-foreground")} />
           </Button>
           {canRemove && (
             <Button
@@ -266,9 +270,8 @@ export function AdapterManager() {
 
   useEffect(() => {
     setBreadcrumbs([
-      { label: selectedCompany?.name ?? "Company", href: "/dashboard" },
+      { label: selectedCompany?.name ?? "Organization", href: "/dashboard" },
       { label: "Settings", href: "/company/settings" },
-      { label: "Instance settings", href: "/company/settings/instance/general" },
       { label: "Adapters" },
     ]);
   }, [selectedCompany?.name, setBreadcrumbs]);
@@ -394,13 +397,13 @@ export function AdapterManager() {
   const isMutating = installMutation.isPending || removeMutation.isPending || toggleMutation.isPending || overrideMutation.isPending || reloadMutation.isPending || reinstallMutation.isPending;
 
   return (
-    <div className="space-y-6 max-w-5xl">
+    <div className="max-w-6xl space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Cpu className="h-6 w-6 text-muted-foreground" />
           <h1 className="text-xl font-semibold">Adapters</h1>
-          <Badge variant="outline" className="text-amber-600 border-amber-400">
+          <Badge variant="outline" className={uiStyle("text-amber-600 border-amber-400", "text-warning border-warning/30")}>
             Alpha
           </Badge>
         </div>
@@ -512,9 +515,9 @@ export function AdapterManager() {
       </div>
 
       {/* Alpha notice */}
-      <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3">
+      <div className={`rounded-lg border ${uiStyle("border-amber-500/30 bg-amber-500/5", "border-warning/30 bg-warning-surface")} px-4 py-3`}>
         <div className="flex items-start gap-3">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <AlertTriangle className={uiStyle("mt-0.5 h-4 w-4 shrink-0 text-amber-700", "mt-0.5 h-4 w-4 shrink-0 text-warning")} />
           <div className="space-y-1 text-sm">
             <p className="font-medium text-foreground">External adapters are alpha.</p>
             <p className="text-muted-foreground">
@@ -543,7 +546,8 @@ export function AdapterManager() {
             </CardContent>
           </Card>
         ) : (
-          <ul className="divide-y rounded-md border bg-card">
+          <Card className="block py-0">
+          <ul className="divide-y">
             {externalAdapters.map((adapter) => {
               const isBuiltinOverride = adapter.overriddenBuiltin;
               const overridePaused = isBuiltinOverride && !!adapter.overridePaused;
@@ -577,6 +581,7 @@ export function AdapterManager() {
               );
             })}
           </ul>
+          </Card>
         )}
       </section>
 
@@ -590,7 +595,8 @@ export function AdapterManager() {
         {builtinAdapters.length === 0 && overriddenBuiltins.length === 0 ? (
           <div className="text-sm text-muted-foreground">No built-in adapters found.</div>
         ) : (
-          <ul className="divide-y rounded-md border bg-card">
+          <Card className="block py-0">
+          <ul className="divide-y">
             {builtinAdapters.map((adapter) => (
               <AdapterRow
                 key={adapter.type}
@@ -616,7 +622,7 @@ export function AdapterManager() {
                     supportsSkills: false,
                     supportsLocalAgentJwt: false,
                     requiresMaterializedRuntimeSkills: false,
-                    supportsModelProfiles: false,
+                    supportsAcp: false,
                   },
                 }}
                 canRemove={false}
@@ -627,6 +633,7 @@ export function AdapterManager() {
               />
             ))}
           </ul>
+          </Card>
         )}
       </section>
 

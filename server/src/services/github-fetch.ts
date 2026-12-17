@@ -1,12 +1,16 @@
 import { unprocessable } from "../errors.js";
 
-function isGitHubDotCom(hostname: string) {
+export function isGitHubDotCom(hostname: string) {
   const h = hostname.toLowerCase();
   return h === "github.com" || h === "www.github.com";
 }
 
 export function gitHubApiBase(hostname: string) {
   return isGitHubDotCom(hostname) ? "https://api.github.com" : `https://${hostname}/api/v3`;
+}
+
+export function gitHubGraphqlUrl(hostname: string) {
+  return isGitHubDotCom(hostname) ? "https://api.github.com/graphql" : `https://${hostname}/api/graphql`;
 }
 
 export function resolveRawGitHubUrl(hostname: string, owner: string, repo: string, ref: string, filePath: string) {

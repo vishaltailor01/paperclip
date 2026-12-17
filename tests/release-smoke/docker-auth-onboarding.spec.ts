@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { completeOnboarding } from "./onboarding-scenario";
 
 const ADMIN_EMAIL =
   process.env.PAPERCLIP_RELEASE_SMOKE_EMAIL ??
@@ -9,9 +10,28 @@ const ADMIN_PASSWORD =
   process.env.SMOKE_ADMIN_PASSWORD ??
   "paperclip-smoke-password";
 
-const COMPANY_NAME = `Release-Smoke-${Date.now()}`;
-const AGENT_NAME = "CEO";
-const TASK_TITLE = "Release smoke task";
+// A hire needs a live-verified credential since #13344 — the subscription
+// path now dead-ends on a `claude auth login` no CI machine can finish — so
+// the wizard is driven through "Use API key instead". The server verifies the
+// key against api.anthropic.com, which the docker-onboard-smoke harness
+// serves from its own mock inside the container's network, so the placeholder
+// below passes without any real credential in CI.
+//
+// The placeholder is offered only to a loopback target — where the mocked
+// harness lives. Any other target reaches the real provider, which would
+// reject the placeholder late inside the wizard, so those runs must set
+// PAPERCLIP_RELEASE_SMOKE_ANTHROPIC_API_KEY and fail up front without it.
+// A real key entered here also lands in Playwright's failure traces and DOM
+// snapshots (the field is masked on screen, not in the DOM) — those artifacts
+// stay on the machine running the suite, and CI never uses a real key.
+const BASE_URL =
+  process.env.PAPERCLIP_RELEASE_SMOKE_BASE_URL ?? "http://127.0.0.1:3232";
+const TARGET_IS_LOOPBACK = /^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/i.test(
+  BASE_URL
+);
+const ANTHROPIC_API_KEY =
+  process.env.PAPERCLIP_RELEASE_SMOKE_ANTHROPIC_API_KEY ??
+  (TARGET_IS_LOOPBACK ? "sk-ant-release-smoke-placeholder" : "");
 
 async function signIn(page: Page) {
   await page.goto("/");
@@ -24,118 +44,17 @@ async function signIn(page: Page) {
   await expect(page).not.toHaveURL(/\/auth/, { timeout: 20_000 });
 }
 
-async function openOnboarding(page: Page) {
-  const wizardHeading = page.locator("h3", { hasText: "Name your company" });
-  const startButton = page.getByRole("button", { name: "Start Onboarding" });
-
-  await expect(wizardHeading.or(startButton)).toBeVisible({ timeout: 20_000 });
-
-  if (await startButton.isVisible()) {
-    await startButton.click();
-  }
-
-  await expect(wizardHeading).toBeVisible({ timeout: 10_000 });
-}
-
 test.describe("Docker authenticated onboarding smoke", () => {
-  test("logs in, completes onboarding, and triggers the first CEO run", async ({
-    page,
-  }) => {
+  test("logs in, completes onboarding, and hires the lead agent", async ({ page }) => {
+    expect(
+      ANTHROPIC_API_KEY,
+      "This target reaches the real provider — set PAPERCLIP_RELEASE_SMOKE_ANTHROPIC_API_KEY to a key it accepts",
+    ).toBeTruthy();
     await signIn(page);
-    await openOnboarding(page);
-
-    await page.locator('input[placeholder="Acme Corp"]').fill(COMPANY_NAME);
-    await page.getByRole("button", { name: "Next" }).click();
-
-    await expect(
-      page.locator("h3", { hasText: "Create your first agent" })
-    ).toBeVisible({ timeout: 10_000 });
-
-    await expect(page.locator('input[placeholder="CEO"]')).toHaveValue(AGENT_NAME);
-    await page.getByRole("button", { name: "Next" }).click();
-
-    await expect(
-      page.locator("h3", { hasText: "Give it something to do" })
-    ).toBeVisible({ timeout: 10_000 });
-    await page
-      .locator('input[placeholder="e.g. Research competitor pricing"]')
-      .fill(TASK_TITLE);
-    await page.getByRole("button", { name: "Next" }).click();
-
-    await expect(
-      page.locator("h3", { hasText: "Ready to launch" })
-    ).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText(COMPANY_NAME)).toBeVisible();
-    await expect(page.getByText(AGENT_NAME)).toBeVisible();
-    await expect(page.getByText(TASK_TITLE)).toBeVisible();
-
-    await page.getByRole("button", { name: "Create & Open Task" }).click();
-    await expect(page).toHaveURL(/\/issues\//, { timeout: 10_000 });
-
-    const baseUrl = new URL(page.url()).origin;
-
-    const companiesRes = await page.request.get(`${baseUrl}/api/companies`);
-    expect(companiesRes.ok()).toBe(true);
-    const companies = (await companiesRes.json()) as Array<{ id: string; name: string }>;
-    const company = companies.find((entry) => entry.name === COMPANY_NAME);
-    expect(company).toBeTruthy();
-
-    const agentsRes = await page.request.get(
-      `${baseUrl}/api/companies/${company!.id}/agents`
-    );
-    expect(agentsRes.ok()).toBe(true);
-    const agents = (await agentsRes.json()) as Array<{
-      id: string;
-      name: string;
-      role: string;
-      adapterType: string;
-    }>;
-    const ceoAgent = agents.find((entry) => entry.name === AGENT_NAME);
-    expect(ceoAgent).toBeTruthy();
-    expect(ceoAgent!.role).toBe("ceo");
-    expect(ceoAgent!.adapterType).not.toBe("process");
-
-    const issuesRes = await page.request.get(
-      `${baseUrl}/api/companies/${company!.id}/issues`
-    );
-    expect(issuesRes.ok()).toBe(true);
-    const issues = (await issuesRes.json()) as Array<{
-      id: string;
-      title: string;
-      assigneeAgentId: string | null;
-    }>;
-    const issue = issues.find((entry) => entry.title === TASK_TITLE);
-    expect(issue).toBeTruthy();
-    expect(issue!.assigneeAgentId).toBe(ceoAgent!.id);
-
-    await expect.poll(
-      async () => {
-        const runsRes = await page.request.get(
-          `${baseUrl}/api/companies/${company!.id}/heartbeat-runs?agentId=${ceoAgent!.id}`
-        );
-        expect(runsRes.ok()).toBe(true);
-        const runs = (await runsRes.json()) as Array<{
-          agentId: string;
-          invocationSource: string;
-          status: string;
-        }>;
-        const latestRun = runs.find((entry) => entry.agentId === ceoAgent!.id);
-        return latestRun
-          ? {
-              invocationSource: latestRun.invocationSource,
-              status: latestRun.status,
-            }
-          : null;
-      },
-      {
-        timeout: 30_000,
-        intervals: [1_000, 2_000, 5_000],
-      }
-    ).toEqual(
-      expect.objectContaining({
-        invocationSource: "assignment",
-        status: expect.stringMatching(/^(queued|running|succeeded|failed)$/),
-      })
-    );
+    await completeOnboarding(page, {
+      companyName: `Release-Smoke-${Date.now()}`,
+      agentName: "Release Smoke Lead",
+      anthropicApiKey: ANTHROPIC_API_KEY,
+    });
   });
 });

@@ -16,6 +16,7 @@ import {
 
 interface AuthLoginOptions extends BaseClientOptions {
   instanceAdmin?: boolean;
+  browser?: boolean;
 }
 
 interface AuthLogoutOptions extends BaseClientOptions {}
@@ -30,8 +31,9 @@ export function registerClientAuthCommands(auth: Command): void {
   addCommonClientOptions(
     auth
       .command("login")
-      .description("Authenticate the CLI for board-user access")
-      .option("--instance-admin", "Request instance-admin approval instead of plain board access", false)
+      .description("Authenticate the CLI for user access")
+      .option("--instance-admin", "Request instance-admin approval instead of plain user access", false)
+      .option("--no-browser", "Don't try to open a browser; just print the approval URL")
       .action(async (opts: AuthLoginOptions) => {
         try {
           const ctx = resolveCommandContext(opts);
@@ -40,6 +42,7 @@ export function registerClientAuthCommands(auth: Command): void {
             requestedAccess: opts.instanceAdmin ? "instance_admin_required" : "board",
             requestedCompanyId: ctx.companyId ?? null,
             command: "paperclipai auth login",
+            openBrowser: opts.browser,
           });
           printOutput(
             {
@@ -60,7 +63,7 @@ export function registerClientAuthCommands(auth: Command): void {
   addCommonClientOptions(
     auth
       .command("logout")
-      .description("Remove the stored board-user credential for this API base")
+      .description("Remove the stored user credential for this API base")
       .action(async (opts: AuthLogoutOptions) => {
         try {
           const ctx = resolveCommandContext(opts);
@@ -98,7 +101,7 @@ export function registerClientAuthCommands(auth: Command): void {
   addCommonClientOptions(
     auth
       .command("revoke-current")
-      .description("Revoke the current board API token")
+      .description("Revoke the current user API token")
       .action(async (opts: BaseClientOptions) => {
         try {
           const ctx = resolveCommandContext(opts);
@@ -112,7 +115,7 @@ export function registerClientAuthCommands(auth: Command): void {
   addCommonClientOptions(
     auth
       .command("whoami")
-      .description("Show the current board-user identity for this API base")
+      .description("Show the current user identity for this API base")
       .action(async (opts: AuthWhoamiOptions) => {
         try {
           const ctx = resolveCommandContext(opts);

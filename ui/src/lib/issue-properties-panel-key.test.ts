@@ -50,6 +50,33 @@ describe("buildIssuePropertiesPanelKey", () => {
     expect(second).not.toBe(first);
   });
 
+  it("changes when watchdog configuration changes", () => {
+    const first = buildIssuePropertiesPanelKey(createIssue({ watchdog: null }), []);
+    const second = buildIssuePropertiesPanelKey(
+      createIssue({
+        watchdog: {
+          id: "watchdog-1",
+          companyId: "company-1",
+          issueId: "issue-1",
+          watchdogAgentId: "agent-1",
+          instructions: "Keep the tree moving.",
+          status: "active",
+          watchdogIssueId: null,
+          lastObservedFingerprint: null,
+          lastReviewedFingerprint: null,
+          lastTriggeredAt: null,
+          lastCompletedAt: null,
+          triggerCount: 0,
+          createdAt: new Date("2026-04-12T12:01:00.000Z"),
+          updatedAt: new Date("2026-04-12T12:01:00.000Z"),
+        },
+      }),
+      [],
+    );
+
+    expect(second).not.toBe(first);
+  });
+
   it("changes when workspace detail hydrates after opening from a cached issue", () => {
     const first = buildIssuePropertiesPanelKey(createIssue(), []);
     const second = buildIssuePropertiesPanelKey(
@@ -67,6 +94,7 @@ describe("buildIssuePropertiesPanelKey", () => {
           strategyType: "git_worktree",
           name: "PAP-1 workspace",
           status: "active",
+          deliveryState: "unknown",
           cwd: "/tmp/paperclip/PAP-1",
           repoUrl: null,
           baseRef: "master",
@@ -90,5 +118,48 @@ describe("buildIssuePropertiesPanelKey", () => {
     );
 
     expect(second).not.toBe(first);
+  });
+
+  it("changes when executionState.currentStageId advances between stages of the same type", () => {
+    const sharedState = {
+      status: "pending" as const,
+      currentStageIndex: 0,
+      currentStageType: "approval" as const,
+      currentParticipant: { type: "user" as const, agentId: null, userId: "user-1" },
+      returnAssignee: { type: "agent" as const, agentId: "agent-1", userId: null },
+      reviewRequest: null,
+      completedStageIds: [],
+      lastDecisionId: null,
+      lastDecisionOutcome: null,
+    };
+    const first = buildIssuePropertiesPanelKey(
+      createIssue({
+        status: "in_review",
+        executionState: { ...sharedState, currentStageId: "11111111-1111-4111-8111-111111111111" },
+      }),
+      [],
+    );
+    const second = buildIssuePropertiesPanelKey(
+      createIssue({
+        status: "in_review",
+        executionState: { ...sharedState, currentStageId: "22222222-2222-4222-8222-222222222222" },
+      }),
+      [],
+    );
+
+    expect(second).not.toBe(first);
+
+    const third = buildIssuePropertiesPanelKey(
+      createIssue({
+        status: "in_review",
+        executionState: {
+          ...sharedState,
+          currentStageId: "11111111-1111-4111-8111-111111111111",
+          currentStageAttemptId: "33333333-3333-4333-8333-333333333333",
+        },
+      }),
+      [],
+    );
+    expect(third).not.toBe(first);
   });
 });

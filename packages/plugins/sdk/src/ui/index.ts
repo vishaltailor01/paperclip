@@ -57,6 +57,8 @@ export {
   usePluginToast,
 } from "./hooks.js";
 
+export { copyTextToClipboard } from "./clipboard.js";
+
 export {
   MetricCard,
   StatusBadge,
@@ -150,6 +152,10 @@ export type {
   PluginWidgetProps,
   PluginDetailTabProps,
   PluginSidebarProps,
+  PluginOrganizationSwitcherProps,
+  PluginCompanyMembersHeaderActionProps,
+  PluginSidebarFooterActionProps,
+  PluginSidebarAccountMenuActionProps,
   PluginRouteSidebarProps,
   PluginProjectSidebarItemProps,
   PluginCommentAnnotationProps,

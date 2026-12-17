@@ -1,3 +1,4 @@
+import { writeApprovalChange } from "./approval-work-notifications.js";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { approvals, issueApprovals, issues } from "@paperclipai/db";
@@ -10,27 +11,34 @@ interface LinkActor {
 }
 
 export function issueApprovalService(db: Db) {
-  async function getIssue(issueId: string) {
+  async function getIssueScope(issueId: string) {
     return db
-      .select()
+      .select({
+        id: issues.id,
+        companyId: issues.companyId,
+      })
       .from(issues)
       .where(eq(issues.id, issueId))
       .then((rows) => rows[0] ?? null);
   }
 
-  async function getApproval(approvalId: string) {
+  async function getApprovalScope(approvalId: string) {
     return db
-      .select()
+      .select({
+        id: approvals.id,
+        companyId: approvals.companyId,
+      })
       .from(approvals)
       .where(eq(approvals.id, approvalId))
       .then((rows) => rows[0] ?? null);
   }
 
   async function assertIssueAndApprovalSameCompany(issueId: string, approvalId: string) {
-    const issue = await getIssue(issueId);
+    const [issue, approval] = await Promise.all([
+      getIssueScope(issueId),
+      getApprovalScope(approvalId),
+    ]);
     if (!issue) throw notFound("Issue not found");
-
-    const approval = await getApproval(approvalId);
     if (!approval) throw notFound("Approval not found");
 
     if (issue.companyId !== approval.companyId) {
@@ -42,28 +50,30 @@ export function issueApprovalService(db: Db) {
 
   return {
     listApprovalsForIssue: async (issueId: string) => {
-      const issue = await getIssue(issueId);
+      const [issue, result] = await Promise.all([
+        getIssueScope(issueId),
+        db
+          .select({
+            id: approvals.id,
+            companyId: approvals.companyId,
+            type: approvals.type,
+            requestedByAgentId: approvals.requestedByAgentId,
+            requestedByUserId: approvals.requestedByUserId,
+            status: approvals.status,
+            payload: approvals.payload,
+            decisionNote: approvals.decisionNote,
+            decidedByUserId: approvals.decidedByUserId,
+            decidedAt: approvals.decidedAt,
+            createdAt: approvals.createdAt,
+            updatedAt: approvals.updatedAt,
+          })
+          .from(issueApprovals)
+          .innerJoin(approvals, eq(issueApprovals.approvalId, approvals.id))
+          .where(eq(issueApprovals.issueId, issueId))
+          .orderBy(desc(issueApprovals.createdAt)),
+      ]);
       if (!issue) throw notFound("Issue not found");
 
-      const result = await db
-        .select({
-          id: approvals.id,
-          companyId: approvals.companyId,
-          type: approvals.type,
-          requestedByAgentId: approvals.requestedByAgentId,
-          requestedByUserId: approvals.requestedByUserId,
-          status: approvals.status,
-          payload: approvals.payload,
-          decisionNote: approvals.decisionNote,
-          decidedByUserId: approvals.decidedByUserId,
-          decidedAt: approvals.decidedAt,
-          createdAt: approvals.createdAt,
-          updatedAt: approvals.updatedAt,
-        })
-        .from(issueApprovals)
-        .innerJoin(approvals, eq(issueApprovals.approvalId, approvals.id))
-        .where(eq(issueApprovals.issueId, issueId))
-        .orderBy(desc(issueApprovals.createdAt));
       return result.map((approval) => ({
         ...approval,
         payload: redactEventPayload(approval.payload) ?? {},
@@ -71,43 +81,46 @@ export function issueApprovalService(db: Db) {
     },
 
     listIssuesForApproval: async (approvalId: string) => {
-      const approval = await getApproval(approvalId);
+      const [approval, linkedIssues] = await Promise.all([
+        getApprovalScope(approvalId),
+        db
+          .select({
+            id: issues.id,
+            companyId: issues.companyId,
+            projectId: issues.projectId,
+            goalId: issues.goalId,
+            parentId: issues.parentId,
+            title: issues.title,
+            description: issues.description,
+            status: issues.status,
+            priority: issues.priority,
+            assigneeAgentId: issues.assigneeAgentId,
+            createdByAgentId: issues.createdByAgentId,
+            createdByUserId: issues.createdByUserId,
+            issueNumber: issues.issueNumber,
+            identifier: issues.identifier,
+            requestDepth: issues.requestDepth,
+            billingCode: issues.billingCode,
+            startedAt: issues.startedAt,
+            completedAt: issues.completedAt,
+            cancelledAt: issues.cancelledAt,
+            createdAt: issues.createdAt,
+            updatedAt: issues.updatedAt,
+          })
+          .from(issueApprovals)
+          .innerJoin(issues, eq(issueApprovals.issueId, issues.id))
+          .where(eq(issueApprovals.approvalId, approvalId))
+          .orderBy(desc(issueApprovals.createdAt)),
+      ]);
       if (!approval) throw notFound("Approval not found");
 
-      return db
-        .select({
-          id: issues.id,
-          companyId: issues.companyId,
-          projectId: issues.projectId,
-          goalId: issues.goalId,
-          parentId: issues.parentId,
-          title: issues.title,
-          description: issues.description,
-          status: issues.status,
-          priority: issues.priority,
-          assigneeAgentId: issues.assigneeAgentId,
-          createdByAgentId: issues.createdByAgentId,
-          createdByUserId: issues.createdByUserId,
-          issueNumber: issues.issueNumber,
-          identifier: issues.identifier,
-          requestDepth: issues.requestDepth,
-          billingCode: issues.billingCode,
-          startedAt: issues.startedAt,
-          completedAt: issues.completedAt,
-          cancelledAt: issues.cancelledAt,
-          createdAt: issues.createdAt,
-          updatedAt: issues.updatedAt,
-        })
-        .from(issueApprovals)
-        .innerJoin(issues, eq(issueApprovals.issueId, issues.id))
-        .where(eq(issueApprovals.approvalId, approvalId))
-        .orderBy(desc(issueApprovals.createdAt));
+      return linkedIssues;
     },
 
     link: async (issueId: string, approvalId: string, actor?: LinkActor) => {
       const { issue } = await assertIssueAndApprovalSameCompany(issueId, approvalId);
 
-      await db
+      await writeApprovalChange(db, issue.companyId, tx => tx
         .insert(issueApprovals)
         .values({
           companyId: issue.companyId,
@@ -116,7 +129,7 @@ export function issueApprovalService(db: Db) {
           linkedByAgentId: actor?.agentId ?? null,
           linkedByUserId: actor?.userId ?? null,
         })
-        .onConflictDoNothing();
+        .onConflictDoNothing(), { issueIds: [issueId] });
 
       return db
         .select()
@@ -126,26 +139,27 @@ export function issueApprovalService(db: Db) {
     },
 
     unlink: async (issueId: string, approvalId: string) => {
-      await assertIssueAndApprovalSameCompany(issueId, approvalId);
-      await db
+      const { issue } = await assertIssueAndApprovalSameCompany(issueId, approvalId);
+      await writeApprovalChange(db, issue.companyId, tx => tx
         .delete(issueApprovals)
-        .where(and(eq(issueApprovals.issueId, issueId), eq(issueApprovals.approvalId, approvalId)));
+        .where(and(eq(issueApprovals.issueId, issueId), eq(issueApprovals.approvalId, approvalId))), { issueIds: [issueId] });
     },
 
     linkManyForApproval: async (approvalId: string, issueIds: string[], actor?: LinkActor) => {
       if (issueIds.length === 0) return;
 
-      const approval = await getApproval(approvalId);
-      if (!approval) throw notFound("Approval not found");
-
       const uniqueIssueIds = Array.from(new Set(issueIds));
-      const rows = await db
-        .select({
-          id: issues.id,
-          companyId: issues.companyId,
-        })
-        .from(issues)
-        .where(inArray(issues.id, uniqueIssueIds));
+      const [approval, rows] = await Promise.all([
+        getApprovalScope(approvalId),
+        db
+          .select({
+            id: issues.id,
+            companyId: issues.companyId,
+          })
+          .from(issues)
+          .where(inArray(issues.id, uniqueIssueIds)),
+      ]);
+      if (!approval) throw notFound("Approval not found");
 
       if (rows.length !== uniqueIssueIds.length) {
         throw notFound("One or more issues not found");
@@ -157,7 +171,7 @@ export function issueApprovalService(db: Db) {
         }
       }
 
-      await db
+      await writeApprovalChange(db, approval.companyId, tx => tx
         .insert(issueApprovals)
         .values(
           uniqueIssueIds.map((issueId) => ({
@@ -168,7 +182,7 @@ export function issueApprovalService(db: Db) {
             linkedByUserId: actor?.userId ?? null,
           })),
         )
-        .onConflictDoNothing();
+        .onConflictDoNothing(), { issueIds: uniqueIssueIds });
     },
   };
 }

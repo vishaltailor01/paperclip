@@ -26,7 +26,7 @@ function resolveTo(to: To, companyPrefix: string | null): To {
   return to;
 }
 
-function useActiveCompanyPrefix(): string | null {
+export function useActiveCompanyPrefix(): string | null {
   const { selectedCompany } = useCompany();
   const params = RouterDom.useParams<{ companyPrefix?: string }>();
   const location = RouterDom.useLocation();

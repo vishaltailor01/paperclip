@@ -1,5 +1,10 @@
-import type { ReactNode } from "react";
-import type { Issue } from "@paperclipai/shared";
+import { uiStyle } from "@/lib/ui-refresh";
+import { AgentIdentity } from "@/components/AgentIdentity";
+import { AgentQueueWaitChip } from "./AgentQueueWait";
+import type { IssueWaiting } from "../lib/liveIssueIds";
+import type { AvatarAgent } from "./AgentAvatar";
+import { memo, type ReactNode } from "react";
+import { deriveOriginatingActor, type Issue } from "@paperclipai/shared";
 import { Columns3 } from "lucide-react";
 import { pickTextColorForPillBg } from "@/lib/color-contrast";
 import { Button } from "@/components/ui/button";
@@ -12,20 +17,25 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { LazyHoverTooltip } from "@/components/ui/tooltip";
 import { formatAssigneeUserLabel } from "../lib/assignees";
 import type { InboxIssueColumn } from "../lib/inbox";
 import { cn } from "../lib/utils";
 import { timeAgo } from "../lib/timeAgo";
+import { issueUpdatedTime } from "../lib/issue-filters";
 import { Identity } from "./Identity";
+import { UnifiedRowLabelsCell } from "./UnifiedLabels";
 import { StatusIcon } from "./StatusIcon";
+import { Badge } from "@/components/ui/badge";
+import { taskStatusIconProps } from "@/lib/task-status-presentation";
 
-export const issueTrailingColumns: InboxIssueColumn[] = ["assignee", "project", "workspace", "parent", "labels", "updated"];
+export const issueTrailingColumns: InboxIssueColumn[] = ["assignee", "kickedOffBy", "project", "workspace", "parent", "labels", "updated"];
 
 const issueColumnLabels: Record<InboxIssueColumn, string> = {
   status: "Status",
   id: "ID",
-  assignee: "Assignee",
+  assignee: "Responsible",
+  kickedOffBy: "Kicked off by",
   project: "Project",
   workspace: "Workspace",
   parent: "Parent task",
@@ -36,7 +46,8 @@ const issueColumnLabels: Record<InboxIssueColumn, string> = {
 const issueColumnDescriptions: Record<InboxIssueColumn, string> = {
   status: "Task state chip on the left edge.",
   id: "Ticket identifier like PAP-1009.",
-  assignee: "Assigned agent or board user.",
+  assignee: "Responsible agent or user.",
+  kickedOffBy: "User or agent who created the task.",
   project: "Linked project pill with its color.",
   workspace: "Execution or project workspace used for the task.",
   parent: "Parent task identifier and title.",
@@ -44,14 +55,32 @@ const issueColumnDescriptions: Record<InboxIssueColumn, string> = {
   updated: "Latest visible activity time.",
 };
 
+export function issueColumnDescription(
+  column: InboxIssueColumn,
+  presentation: "legacy" | "task" = "legacy",
+): string {
+  if (column === "id" && presentation === "task") {
+    return "Task identifier like PAP-1009 on the trailing edge.";
+  }
+  if (column === "status" && presentation === "task") {
+    return "Task state icon on the leading edge.";
+  }
+  return issueColumnDescriptions[column];
+}
+
+export function issueActivityTimestamp(issue: Issue): string {
+  return timeAgo(issueUpdatedTime(issue));
+}
+
 export function issueActivityText(issue: Issue): string {
-  return `Updated ${timeAgo(issue.lastActivityAt ?? issue.lastExternalCommentAt ?? issue.updatedAt)}`;
+  return `Updated ${issueActivityTimestamp(issue)}`;
 }
 
 function issueTrailingGridTemplate(columns: InboxIssueColumn[]): string {
   return columns
     .map((column) => {
       if (column === "assignee") return "minmax(6rem, 8rem)";
+      if (column === "kickedOffBy") return "minmax(6rem, 8rem)";
       if (column === "project") return "minmax(4.5rem, 7rem)";
       if (column === "workspace") return "minmax(6rem, 9rem)";
       if (column === "parent") return "minmax(3.5rem, 5.5rem)";
@@ -65,16 +94,22 @@ export function IssueColumnPicker({
   availableColumns,
   visibleColumnSet,
   onToggleColumn,
+  showDateGroupSeparators,
+  onToggleDateGroupSeparators,
   onResetColumns,
   title,
   iconOnly = false,
+  rowPresentation = "legacy",
 }: {
   availableColumns: InboxIssueColumn[];
   visibleColumnSet: ReadonlySet<InboxIssueColumn>;
   onToggleColumn: (column: InboxIssueColumn, enabled: boolean) => void;
+  showDateGroupSeparators?: boolean;
+  onToggleDateGroupSeparators?: (enabled: boolean) => void;
   onResetColumns: () => void;
   title: string;
   iconOnly?: boolean;
+  rowPresentation?: "legacy" | "task";
 }) {
   return (
     <DropdownMenu>
@@ -90,10 +125,10 @@ export function IssueColumnPicker({
           {!iconOnly && "Columns"}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-[300px] rounded-xl border-border/70 p-1.5 shadow-xl shadow-black/10">
+      <DropdownMenuContent align="end" className="w-(--sz-300px) rounded-xl border-border/70 p-1.5 shadow-xl shadow-black/10">
         <DropdownMenuLabel className="px-2 pb-1 pt-1.5">
           <div className="space-y-1">
-            <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
+            <div className="text-(length:--text-nano) font-semibold uppercase tracking-(--tracking-caps) text-muted-foreground">
               Desktop task rows
             </div>
             <div className="text-sm font-medium text-foreground">
@@ -115,11 +150,28 @@ export function IssueColumnPicker({
                 {issueColumnLabels[column]}
               </span>
               <span className="text-xs leading-relaxed text-muted-foreground">
-                {issueColumnDescriptions[column]}
+                {issueColumnDescription(column, rowPresentation)}
               </span>
             </span>
           </DropdownMenuCheckboxItem>
         ))}
+        {showDateGroupSeparators !== undefined && onToggleDateGroupSeparators ? (
+          <DropdownMenuCheckboxItem
+            checked={showDateGroupSeparators}
+            onSelect={(event) => event.preventDefault()}
+            onCheckedChange={(checked) => onToggleDateGroupSeparators(checked === true)}
+            className="items-start rounded-lg px-3 py-2.5 pl-8"
+          >
+            <span className="flex flex-col gap-0.5">
+              <span className="text-sm font-medium text-foreground">
+                Date group separators
+              </span>
+              <span className="text-xs leading-relaxed text-muted-foreground">
+                Show Today, Yesterday, and Earlier rules on newest-first task lists.
+              </span>
+            </span>
+          </DropdownMenuCheckboxItem>
+        ) : null}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onSelect={onResetColumns}
@@ -136,6 +188,9 @@ export function IssueColumnPicker({
 export function InboxIssueMetaLeading({
   issue,
   isLive,
+  waiting = null,
+  subtreeLiveCount = 0,
+  showSubtreeLiveChip = true,
   showStatus = true,
   showIdentifier = true,
   statusSlot,
@@ -143,6 +198,10 @@ export function InboxIssueMetaLeading({
 }: {
   issue: Issue;
   isLive: boolean;
+  /** Set when every live run of the task is still waiting to start. */
+  waiting?: IssueWaiting | null;
+  subtreeLiveCount?: number;
+  showSubtreeLiveChip?: boolean;
   showStatus?: boolean;
   showIdentifier?: boolean;
   statusSlot?: ReactNode;
@@ -151,8 +210,8 @@ export function InboxIssueMetaLeading({
   return (
     <>
       {showStatus ? (
-        <span className="hidden shrink-0 sm:inline-flex">
-          {statusSlot ?? <StatusIcon status={issue.status} blockerAttention={issue.blockerAttention} />}
+        <span className="hidden shrink-0 items-center sm:inline-flex">
+          {statusSlot ?? <StatusIcon {...taskStatusIconProps(issue)} />}
         </span>
       ) : null}
       {checklistStepNumber !== null ? (
@@ -165,37 +224,59 @@ export function InboxIssueMetaLeading({
           {issue.identifier ?? issue.id.slice(0, 8)}
         </span>
       ) : null}
-      {isLive && (
-        <span
+      {isLive && waiting ? (
+        <AgentQueueWaitChip queue={waiting.queue} />
+      ) : isLive && (
+        <Badge variant="ghost"
           className={cn(
-            "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 sm:gap-1.5 sm:px-2",
-            "bg-blue-500/10",
+            "px-1.5 sm:gap-1.5 sm:px-2",
+            uiStyle("bg-blue-500/10", "bg-info-surface"),
           )}
         >
           <span className="relative flex h-2 w-2">
-            <span className="absolute inline-flex h-full w-full animate-pulse rounded-full bg-blue-400 opacity-75" />
+            <span className={`absolute inline-flex h-full w-full animate-pulse rounded-full ${uiStyle("bg-blue-400", "bg-interactive")} opacity-75`} />
             <span
               className={cn(
                 "relative inline-flex h-2 w-2 rounded-full",
-                "bg-blue-500",
+                uiStyle("bg-blue-500", "bg-interactive"),
               )}
             />
           </span>
           <span
             className={cn(
-              "hidden text-[11px] font-medium sm:inline",
-              "text-blue-600 dark:text-blue-400",
+              "hidden text-(length:--text-micro) font-medium sm:inline",
+              uiStyle("text-blue-600 dark:text-blue-400", "text-info"),
             )}
           >
             Live
           </span>
-        </span>
+        </Badge>
+      )}
+      {showSubtreeLiveChip && !isLive && subtreeLiveCount > 0 && (
+        <Badge variant="outline"
+          className={cn(
+            "px-1.5 sm:gap-1.5 sm:px-2",
+            "border-border bg-transparent",
+          )}
+          title={`${subtreeLiveCount} sub-task${subtreeLiveCount === 1 ? "" : "s"} running below`}
+        >
+          <span
+            className={cn(
+              "h-2 w-2 shrink-0 rounded-full border",
+              "border-muted-foreground/60 bg-transparent",
+            )}
+            aria-hidden="true"
+          />
+          <span className="hidden text-(length:--text-micro) font-medium text-muted-foreground sm:inline">
+            {subtreeLiveCount} live below
+          </span>
+        </Badge>
       )}
     </>
   );
 }
 
-export function InboxIssueTrailingColumns({
+export const InboxIssueTrailingColumns = memo(function InboxIssueTrailingColumns({
   issue,
   columns,
   projectName,
@@ -203,8 +284,14 @@ export function InboxIssueTrailingColumns({
   workspaceId,
   workspaceName,
   assigneeName,
+  assigneeAgent,
+  creatorAgent,
   assigneeUserName,
   assigneeUserAvatarUrl,
+  creatorAgentName,
+  creatorUserName,
+  creatorUserAvatarUrl,
+  viaAgentName,
   currentUserId,
   parentIdentifier,
   parentTitle,
@@ -218,16 +305,25 @@ export function InboxIssueTrailingColumns({
   workspaceId?: string | null;
   workspaceName: string | null;
   assigneeName: string | null;
+  assigneeAgent?: AvatarAgent;
+  creatorAgent?: AvatarAgent;
   assigneeUserName?: string | null;
   assigneeUserAvatarUrl?: string | null;
+  creatorAgentName?: string | null;
+  creatorUserName?: string | null;
+  creatorUserAvatarUrl?: string | null;
+  viaAgentName?: string | null;
   currentUserId: string | null;
   parentIdentifier: string | null;
   parentTitle: string | null;
   assigneeContent?: ReactNode;
   onFilterWorkspace?: (workspaceId: string) => void;
 }) {
-  const activityText = timeAgo(issue.lastActivityAt ?? issue.lastExternalCommentAt ?? issue.updatedAt);
+  const activityText = issueActivityTimestamp(issue);
   const userLabel = assigneeUserName ?? formatAssigneeUserLabel(issue.assigneeUserId, currentUserId) ?? "User";
+  const originatingActor = deriveOriginatingActor(issue);
+  const originatingUserId = originatingActor?.kind === "user" ? originatingActor.id : null;
+  const creatorUserLabel = creatorUserName ?? formatAssigneeUserLabel(originatingUserId, currentUserId) ?? "User";
 
   return (
     <span
@@ -243,10 +339,10 @@ export function InboxIssueTrailingColumns({
           if (issue.assigneeAgentId) {
             return (
               <span key={column} className="min-w-0 text-xs text-foreground">
-                <Identity
-                  name={assigneeName ?? issue.assigneeAgentId.slice(0, 8)}
+                <AgentIdentity
+                  agent={assigneeAgent ?? { id: issue.assigneeAgentId, name: assigneeName ?? issue.assigneeAgentId.slice(0, 8) }}
                   size="sm"
-                  className="min-w-0"
+                  className="min-w-0 max-w-full"
                 />
               </span>
             );
@@ -259,7 +355,7 @@ export function InboxIssueTrailingColumns({
                   name={userLabel}
                   avatarUrl={assigneeUserAvatarUrl}
                   size="sm"
-                  className="min-w-0"
+                  className="min-w-0 max-w-full"
                 />
               </span>
             );
@@ -272,8 +368,48 @@ export function InboxIssueTrailingColumns({
           );
         }
 
+        if (column === "kickedOffBy") {
+          if (originatingActor?.kind === "agent") {
+            const name = creatorAgentName ?? originatingActor.id.slice(0, 8);
+            return (
+              <LazyHoverTooltip key={column} content={name} side="top" sideOffset={6}>
+                <span className="min-w-0 text-xs text-foreground">
+                  <AgentIdentity
+                    agent={creatorAgent ?? { id: originatingActor.id, name }}
+                    size="sm"
+                    className="min-w-0 max-w-full"
+                  />
+                </span>
+              </LazyHoverTooltip>
+            );
+          }
+
+          if (originatingActor?.kind === "user") {
+            const tooltipText = viaAgentName ? `${creatorUserLabel} · via ${viaAgentName}` : creatorUserLabel;
+            return (
+              <LazyHoverTooltip key={column} content={tooltipText} side="top" sideOffset={6}>
+                <span className="min-w-0 text-xs text-foreground">
+                  <Identity
+                    name={creatorUserLabel}
+                    avatarUrl={creatorUserAvatarUrl}
+                    size="sm"
+                    className="min-w-0 max-w-full"
+                  />
+                </span>
+              </LazyHoverTooltip>
+            );
+          }
+
+          return (
+            <span key={column} className="min-w-0 truncate text-xs text-muted-foreground">
+              Unknown
+            </span>
+          );
+        }
+
         if (column === "project") {
           if (projectName) {
+            // token-extraction: allowlisted — accentColor also feeds pickTextColorForPillBg() contrast math; a var() string can't be parsed as a hex color there.
             const accentColor = projectColor ?? "#64748b";
             return (
               <span
@@ -298,27 +434,13 @@ export function InboxIssueTrailingColumns({
         }
 
         if (column === "labels") {
-          if ((issue.labels ?? []).length > 0) {
+          const hasUnifiedLabels =
+            (issue.labels ?? []).length > 0 ||
+            Object.keys(issue.kvLabels ?? {}).length > 0;
+          if (hasUnifiedLabels) {
             return (
               <span key={column} className="flex min-w-0 items-center gap-1 overflow-hidden">
-                {(issue.labels ?? []).slice(0, 2).map((label) => (
-                  <span
-                    key={label.id}
-                    className="inline-flex min-w-0 max-w-full shrink-0 items-center rounded-full border px-1.5 py-0 text-[10px] font-medium"
-                    style={{
-                      borderColor: label.color,
-                      color: pickTextColorForPillBg(label.color, 0.12),
-                      backgroundColor: `${label.color}1f`,
-                    }}
-                  >
-                    <span className="truncate">{label.name}</span>
-                  </span>
-                ))}
-                {(issue.labels ?? []).length > 2 ? (
-                  <span className="shrink-0 text-[10px] font-medium text-muted-foreground">
-                    +{(issue.labels ?? []).length - 2}
-                  </span>
-                ) : null}
+                <UnifiedRowLabelsCell issue={issue} maxVisible={2} />
               </span>
             );
           }
@@ -334,24 +456,19 @@ export function InboxIssueTrailingColumns({
           return (
             <span key={column} className="min-w-0 truncate text-xs text-muted-foreground">
               {workspaceId && onFilterWorkspace ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      className="truncate rounded-sm text-left text-xs text-muted-foreground transition-colors hover:text-foreground hover:underline"
-                      onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        onFilterWorkspace(workspaceId);
-                      }}
-                    >
-                      {workspaceName}
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" sideOffset={6}>
-                    Filter by workspace
-                  </TooltipContent>
-                </Tooltip>
+                <LazyHoverTooltip content="Filter by workspace" side="top" sideOffset={6}>
+                  <button
+                    type="button"
+                    className="truncate rounded-sm text-left text-xs text-muted-foreground transition-colors hover:text-foreground hover:underline"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      onFilterWorkspace(workspaceId);
+                    }}
+                  >
+                    {workspaceName}
+                  </button>
+                </LazyHoverTooltip>
               ) : (
                 workspaceName
               )}
@@ -377,7 +494,7 @@ export function InboxIssueTrailingColumns({
 
         if (column === "updated") {
           return (
-            <span key={column} className="min-w-0 truncate text-right text-[11px] font-medium text-muted-foreground">
+            <span key={column} className="min-w-0 truncate text-right text-(length:--text-micro) font-medium text-muted-foreground">
               {activityText}
             </span>
           );
@@ -387,4 +504,4 @@ export function InboxIssueTrailingColumns({
       })}
     </span>
   );
-}
+});

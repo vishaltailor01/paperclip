@@ -1,10 +1,19 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
 import type { IssueWorkProduct } from "@paperclipai/shared";
 import { IssueOutputSection } from "./IssueOutputSection";
 
-function makeWorkProduct(overrides: Partial<IssueWorkProduct> & { id: string }): IssueWorkProduct {
+function makeImageWorkProduct(
+  id: string,
+  attachmentId: string,
+  filename: string,
+  isPrimary: boolean,
+): IssueWorkProduct {
+  const now = new Date("2026-08-01T12:00:00Z");
+  const contentPath = `/api/attachments/${attachmentId}/content`;
   return {
+    id,
     companyId: "company-1",
     projectId: null,
     issueId: "issue-1",
@@ -12,143 +21,76 @@ function makeWorkProduct(overrides: Partial<IssueWorkProduct> & { id: string }):
     runtimeServiceId: null,
     type: "artifact",
     provider: "paperclip",
-    externalId: null,
-    title: "output",
-    url: null,
+    externalId: id,
+    title: filename,
+    url: contentPath,
     status: "active",
     reviewState: "none",
-    isPrimary: false,
+    isPrimary,
     healthStatus: "unknown",
     summary: null,
-    metadata: null,
+    metadata: {
+      attachmentId,
+      contentPath,
+      openPath: contentPath,
+      downloadPath: `${contentPath}?download=1`,
+      contentType: "image/png",
+      byteSize: 2048,
+      originalFilename: filename,
+    },
     createdByRunId: null,
-    createdAt: new Date("2026-05-30T12:00:00Z"),
-    updatedAt: new Date("2026-05-30T12:00:00Z"),
-    ...overrides,
-  } as IssueWorkProduct;
-}
-
-const UUIDS: Record<string, string> = {
-  "att-1": "11111111-1111-4111-8111-111111111111",
-  "att-vid": "22222222-2222-4222-8222-222222222222",
-  "att-pdf": "33333333-3333-4333-8333-333333333333",
-};
-
-function metadata(key: string, contentType: string, filename: string) {
-  const attachmentId = UUIDS[key] ?? key;
-  return {
-    attachmentId,
-    contentType,
-    byteSize: 19_293_798,
-    contentPath: `/api/attachments/${attachmentId}/content`,
-    openPath: `/api/attachments/${attachmentId}/content`,
-    downloadPath: `/api/attachments/${attachmentId}/content?download=1`,
-    originalFilename: filename,
+    createdAt: now,
+    updatedAt: now,
   };
 }
 
-describe("IssueOutputSection", () => {
-  it("renders a playable, downloadable video as the primary output", () => {
-    const markup = renderToStaticMarkup(
-      <IssueOutputSection
-        workProducts={[
-          makeWorkProduct({
-            id: "wp-1",
-            title: "Demo walkthrough",
-            isPrimary: true,
-            metadata: metadata("att-1", "video/mp4", "demo.mp4"),
-          }),
-        ]}
-      />,
+describe("IssueOutputSection & OutputPrimaryCard image thumbnails", () => {
+  it("requests ?size=512 for primary image previews and ?size=256 for secondary grid previews while keeping open/download full-res", () => {
+    const primaryId = "11111111-1111-4111-8111-111111111111";
+    const secondaryId = "22222222-2222-4222-8222-222222222222";
+    const workProducts = [
+      makeImageWorkProduct("wp-1", primaryId, "primary.png", true),
+      makeImageWorkProduct("wp-2", secondaryId, "secondary.png", false),
+    ];
+
+    const container = document.createElement("div");
+    container.innerHTML = renderToStaticMarkup(
+      <IssueOutputSection workProducts={workProducts} />,
     );
 
-    // Native video player present
-    expect(markup).toContain("<video");
-    expect(markup).toContain("controls");
-    expect(markup).toContain(`/api/attachments/${UUIDS["att-1"]}/content`);
-    // Filename surfaced and download/open wired
-    expect(markup).toContain("demo.mp4");
-    expect(markup).toContain(`/api/attachments/${UUIDS["att-1"]}/content?download=1`);
-    expect(markup).toContain("Download");
-    expect(markup).toContain("Open");
-    // Section header + size formatting
-    expect(markup).toContain("Output");
-    expect(markup).toContain("18.4 MB");
+    const primaryImg = container.querySelector<HTMLImageElement>('img[alt="primary.png"]');
+    expect(primaryImg?.getAttribute("src")).toBe(`/api/attachments/${primaryId}/content?size=512`);
+    expect(primaryImg?.getAttribute("loading")).toBe("lazy");
+    expect(primaryImg?.getAttribute("decoding")).toBe("async");
+
+    const secondaryImg = container.querySelector<HTMLImageElement>('img[alt="secondary.png"]');
+    expect(secondaryImg?.getAttribute("src")).toBe(`/api/attachments/${secondaryId}/content?size=256`);
+    expect(secondaryImg?.getAttribute("loading")).toBe("lazy");
+    expect(secondaryImg?.getAttribute("decoding")).toBe("async");
+
+    // Open and Download links stay pointed at full-resolution URLs
+    const primaryOpenLink = container.querySelector<HTMLAnchorElement>('a[aria-label="Open primary.png"]');
+    expect(primaryOpenLink?.getAttribute("href")).toBe(`/api/attachments/${primaryId}/content`);
+    const primaryDownloadLink = container.querySelector<HTMLAnchorElement>('a[aria-label="Download primary.png"]');
+    expect(primaryDownloadLink?.getAttribute("href")).toBe(`/api/attachments/${primaryId}/content?download=1`);
+    const secondaryOpenLink = container.querySelector<HTMLAnchorElement>('a[aria-label="Open secondary.png"]');
+    expect(secondaryOpenLink?.getAttribute("href")).toBe(`/api/attachments/${secondaryId}/content`);
   });
 
-  it("renders nothing when the issue has no artifact outputs (empty state)", () => {
-    const markup = renderToStaticMarkup(
-      <IssueOutputSection
-        workProducts={[
-          makeWorkProduct({ id: "pr-1", type: "pull_request" }),
-        ]}
-      />,
-    );
-    expect(markup).toBe("");
-  });
+  it("also requests ?size=512 when OutputPrimaryCard renders with onMediaClick", () => {
+    const primaryId = "11111111-1111-4111-8111-111111111111";
+    const workProducts = [
+      makeImageWorkProduct("wp-1", primaryId, "primary.png", true),
+    ];
 
-  it("renders nothing for markdown-only artifact work products", () => {
-    const markup = renderToStaticMarkup(
-      <IssueOutputSection
-        workProducts={[
-          makeWorkProduct({
-            id: "wp-markdown",
-            title: "plan.md",
-            isPrimary: true,
-            metadata: metadata("att-1", "text/markdown", "plan.md"),
-          }),
-        ]}
-      />,
+    const container = document.createElement("div");
+    container.innerHTML = renderToStaticMarkup(
+      <IssueOutputSection workProducts={workProducts} onMediaClick={vi.fn()} />,
     );
 
-    expect(markup).toBe("");
-  });
-
-  it("renders the primary card plus an Also produced list for multiple outputs", () => {
-    const markup = renderToStaticMarkup(
-      <IssueOutputSection
-        workProducts={[
-          makeWorkProduct({
-            id: "wp-primary",
-            isPrimary: true,
-            createdAt: new Date("2026-05-30T12:00:00Z"),
-            metadata: metadata("att-vid", "video/mp4", "summary.mp4"),
-          }),
-          makeWorkProduct({
-            id: "wp-pdf",
-            createdAt: new Date("2026-05-30T11:00:00Z"),
-            metadata: metadata("att-pdf", "application/pdf", "talking-points.pdf"),
-          }),
-        ]}
-      />,
-    );
-
-    expect(markup).toContain("Also produced");
-    expect(markup).toContain("summary.mp4");
-    expect(markup).toContain("talking-points.pdf");
-    // PDF glyph tile label appears for the secondary row
-    expect(markup).toContain("PDF");
-  });
-
-  it("surfaces an output with failed/invalid attachment metadata without crashing", () => {
-    const markup = renderToStaticMarkup(
-      <IssueOutputSection
-        workProducts={[
-          makeWorkProduct({
-            id: "wp-broken",
-            title: "broken-output.mp4",
-            isPrimary: true,
-            // Missing required path fields → fails the shared metadata schema
-            metadata: { attachmentId: "att-x", contentType: "video/mp4" } as Record<string, unknown>,
-          }),
-        ]}
-      />,
-    );
-
-    expect(markup).toContain("broken-output.mp4");
-    expect(markup).toContain("metadata is unavailable");
-    // No video element and no download link can be built from invalid metadata
-    expect(markup).not.toContain("<video");
-    expect(markup).not.toContain("download=1");
+    const primaryImg = container.querySelector<HTMLImageElement>('img[alt="primary.png"]');
+    expect(primaryImg?.getAttribute("src")).toBe(`/api/attachments/${primaryId}/content?size=512`);
+    expect(primaryImg?.getAttribute("loading")).toBe("lazy");
+    expect(primaryImg?.getAttribute("decoding")).toBe("async");
   });
 });

@@ -1,679 +1,427 @@
 // @vitest-environment jsdom
 
-import { act, type AnchorHTMLAttributes, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { Issue, RoutineListItem } from "@paperclipai/shared";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Routines, buildRoutineGroups, sortRoutines } from "./Routines";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { FolderListResult, RoutineListItem } from "@paperclipai/shared";
+import { queryKeys } from "@/lib/queryKeys";
+import { defaultRoutineView, routineViewStorageKey } from "@/lib/routine-list-view";
+import { routinesApi } from "@/api/routines";
+import { foldersApi } from "@/api/folders";
+import { agentsApi } from "@/api/agents";
+import { projectsApi } from "@/api/projects";
+import { accessApi } from "@/api/access";
+import { mergeRoutineSearchRows, Routines } from "./Routines";
 
-let currentSearch = "";
+vi.mock("@/lib/router", async () => {
+  const router = await import("react-router-dom");
+  return {
+    Link: router.Link,
+    Navigate: router.Navigate,
+    useNavigate: router.useNavigate,
+    useSearchParams: router.useSearchParams,
+  };
+});
 
-const navigateMock = vi.fn();
-const routinesListMock = vi.fn<(companyId: string) => Promise<RoutineListItem[]>>();
-const issuesListMock = vi.fn<(companyId: string, filters?: Record<string, unknown>) => Promise<Issue[]>>();
-const markdownEditorRenderMock = vi.fn((props: { mentions?: Array<{ id: string; name: string }> }) => props);
-const issuesListRenderMock = vi.fn(({ issues }: { issues: Issue[] }) => (
-  <div data-testid="issues-list">{issues.map((issue) => issue.title).join(", ")}</div>
-));
-
-vi.mock("@/lib/router", () => ({
-  Link: ({ to, children, ...props }: AnchorHTMLAttributes<HTMLAnchorElement> & { to: string; children: ReactNode }) => (
-    <a href={to} {...props}>
-      {children}
-    </a>
-  ),
-  useNavigate: () => navigateMock,
-  useLocation: () => ({ pathname: "/routines", search: currentSearch ? `?${currentSearch}` : "", hash: "" }),
-  useSearchParams: () => [new URLSearchParams(currentSearch), vi.fn()],
+vi.mock("@/context/CompanyContext", () => ({
+  useCompany: () => ({
+    selectedCompanyId: "company-1",
+    selectedCompany: { id: "company-1", issuePrefix: "PAP", name: "Paperclip" },
+  }),
 }));
 
-vi.mock("../context/CompanyContext", () => ({
-  useCompany: () => ({ selectedCompanyId: "company-1" }),
-}));
-
-vi.mock("../context/BreadcrumbContext", () => ({
+vi.mock("@/context/BreadcrumbContext", () => ({
   useBreadcrumbs: () => ({ setBreadcrumbs: vi.fn() }),
 }));
 
-vi.mock("../context/ToastContext", () => ({
+vi.mock("@/context/ToastContext", () => ({
   useToastActions: () => ({ pushToast: vi.fn() }),
 }));
 
-vi.mock("../api/routines", () => ({
+vi.mock("@/hooks/useStreamlinedUiEnabled", () => ({
+  useStreamlinedUiEnabled: () => ({ enabled: true }),
+}));
+
+vi.mock("@/hooks/useRecordRoutineRunInRecents", () => ({
+  useRecordRoutineRunInRecents: () => vi.fn(),
+}));
+
+vi.mock("@/hooks/useUpdateIssueMutation", () => ({
+  useUpdateIssueMutation: () => ({ mutate: vi.fn() }),
+}));
+
+vi.mock("@/components/routine-page/RoutineCreateDialog", () => ({
+  RoutineCreateDialog: () => null,
+}));
+
+vi.mock("@/components/RoutineRunVariablesDialog", () => ({
+  RoutineRunVariablesDialog: () => null,
+}));
+
+vi.mock("@/api/routines", () => ({
   routinesApi: {
-    list: (companyId: string) => routinesListMock(companyId),
-    create: vi.fn(),
+    list: vi.fn(),
     update: vi.fn(),
     run: vi.fn(),
   },
 }));
 
-vi.mock("../api/issues", () => ({
-  issuesApi: {
-    list: (companyId: string, filters?: Record<string, unknown>) => issuesListMock(companyId, filters),
+vi.mock("@/api/folders", () => ({
+  foldersApi: {
+    list: vi.fn(),
+    create: vi.fn(),
     update: vi.fn(),
+    delete: vi.fn(),
+    moveItem: vi.fn(),
   },
 }));
 
-vi.mock("../api/agents", () => ({
+vi.mock("@/api/agents", () => ({
   agentsApi: {
-    list: vi.fn(async () => [
-      {
-        id: "agent-1",
-        companyId: "company-1",
-        name: "Agent One",
-        role: "engineer",
-        title: null,
-        status: "active",
-        reportsTo: null,
-        capabilities: null,
-        adapterType: "process",
-        adapterConfig: {},
-        contextMode: "thin",
-        budgetMonthlyCents: 0,
-        spentMonthlyCents: 0,
-        lastHeartbeatAt: null,
-        icon: "code",
-        metadata: null,
-        createdAt: new Date("2026-04-01T00:00:00.000Z"),
-        updatedAt: new Date("2026-04-01T00:00:00.000Z"),
-        urlKey: "agent-one",
-        pauseReason: null,
-        pausedAt: null,
-        permissions: null,
-      },
-      {
-        id: "agent-2",
-        companyId: "company-1",
-        name: "Agent Two",
-        role: "engineer",
-        title: null,
-        status: "active",
-        reportsTo: null,
-        capabilities: null,
-        adapterType: "process",
-        adapterConfig: {},
-        contextMode: "thin",
-        budgetMonthlyCents: 0,
-        spentMonthlyCents: 0,
-        lastHeartbeatAt: null,
-        icon: "code",
-        metadata: null,
-        createdAt: new Date("2026-04-01T00:00:00.000Z"),
-        updatedAt: new Date("2026-04-01T00:00:00.000Z"),
-        urlKey: "agent-two",
-        pauseReason: null,
-        pausedAt: null,
-        permissions: null,
-      },
-    ]),
+    list: vi.fn(),
   },
 }));
 
-vi.mock("../api/projects", () => ({
+vi.mock("@/api/projects", () => ({
   projectsApi: {
-    list: vi.fn(async () => [
-      {
-        id: "project-1",
-        companyId: "company-1",
-        urlKey: "project-alpha",
-        goalId: null,
-        goalIds: [],
-        goals: [],
-        name: "Project Alpha",
-        description: null,
-        status: "in_progress",
-        leadAgentId: null,
-        targetDate: null,
-        color: "#22c55e",
-        pauseReason: null,
-        pausedAt: null,
-        archivedAt: null,
-        executionWorkspacePolicy: null,
-        codebase: null,
-        workspaces: [],
-        primaryWorkspace: null,
-        createdAt: new Date("2026-04-01T00:00:00.000Z"),
-        updatedAt: new Date("2026-04-01T00:00:00.000Z"),
-      },
-      {
-        id: "project-2",
-        companyId: "company-1",
-        urlKey: "project-beta",
-        goalId: null,
-        goalIds: [],
-        goals: [],
-        name: "Project Beta",
-        description: null,
-        status: "in_progress",
-        leadAgentId: null,
-        targetDate: null,
-        color: "#38bdf8",
-        pauseReason: null,
-        pausedAt: null,
-        archivedAt: null,
-        executionWorkspacePolicy: null,
-        codebase: null,
-        workspaces: [],
-        primaryWorkspace: null,
-        createdAt: new Date("2026-04-01T00:00:00.000Z"),
-        updatedAt: new Date("2026-04-01T00:00:00.000Z"),
-      },
-    ]),
+    list: vi.fn(),
   },
 }));
 
-vi.mock("../api/access", () => ({
+vi.mock("@/api/access", () => ({
   accessApi: {
-    listUserDirectory: vi.fn(async () => ({
-      users: [
-        {
-          principalId: "user-1",
-          status: "active",
-          user: {
-            name: "Taylor",
-            email: "taylor@example.com",
-            image: null,
-          },
-        },
-      ],
-    })),
+    listUserDirectory: vi.fn(),
   },
 }));
 
-vi.mock("../api/instanceSettings", () => ({
-  instanceSettingsApi: {
-    getExperimental: vi.fn(async () => ({ enableIsolatedWorkspaces: false })),
-  },
-}));
+beforeAll(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  if (!globalThis.ResizeObserver) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any;
+  }
+});
 
-vi.mock("../api/heartbeats", () => ({
-  heartbeatsApi: {
-    liveRunsForCompany: vi.fn(async () => []),
-  },
-}));
+const mockFolders: FolderListResult = {
+  kind: "routine",
+  folders: [
+    {
+      id: "folder-eng",
+      companyId: "company-1",
+      kind: "routine",
+      name: "Engineering",
+      slug: "engineering",
+      systemKey: null,
+      path: "/engineering",
+      depth: 0,
+      color: "indigo",
+      parentId: null,
+      position: 0,
+      itemCount: 1,
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      updatedAt: new Date("2026-01-01T00:00:00Z"),
+    },
+    {
+      id: "folder-ops",
+      companyId: "company-1",
+      kind: "routine",
+      name: "Operations",
+      slug: "operations",
+      systemKey: null,
+      path: "/operations",
+      depth: 0,
+      color: "emerald",
+      parentId: null,
+      position: 1,
+      itemCount: 1,
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      updatedAt: new Date("2026-01-01T00:00:00Z"),
+    },
+  ],
+  allCount: 3,
+  unfiledCount: 1,
+};
 
-vi.mock("../components/IssuesList", () => ({
-  IssuesList: (props: { issues: Issue[] }) => issuesListRenderMock(props),
-}));
+const baseMockRoutine: Omit<RoutineListItem, "id" | "title" | "description" | "projectId" | "responsibleUserId" | "folderId"> = {
+  companyId: "company-1",
+  goalId: null,
+  parentIssueId: null,
+  assigneeAgentId: "agent-1",
+  priority: "medium",
+  status: "active",
+  concurrencyPolicy: "coalesce_if_active",
+  catchUpPolicy: "skip_missed",
+  variables: [],
+  originKind: "manual",
+  createdByAgentId: null,
+  createdByUserId: "user-1",
+  updatedByAgentId: null,
+  updatedByUserId: "user-1",
+  lastTriggeredAt: null,
+  lastEnqueuedAt: null,
+  createdAt: new Date("2026-01-01T00:00:00Z"),
+  updatedAt: new Date("2026-01-02T00:00:00Z"),
+  triggers: [],
+  lastRun: null,
+  activeIssue: null,
+  activityGatePolicy: "always",
+  activityGateScope: "company",
+  latestRevisionId: null,
+  latestRevisionNumber: 1,
+};
 
-vi.mock("../components/PageTabBar", () => ({
-  PageTabBar: ({ items }: { items: Array<{ label: string }> }) => (
-    <div>{items.map((item) => item.label).join(", ")}</div>
-  ),
-}));
-
-vi.mock("@/components/ui/tabs", () => ({
-  Tabs: ({ children }: { children: unknown }) => <div>{children as never}</div>,
-  TabsContent: ({ children }: { children: unknown }) => <div>{children as never}</div>,
-}));
-
-vi.mock("../components/MarkdownEditor", () => ({
-  MarkdownEditor: (props: { mentions?: Array<{ id: string; name: string }> }) => {
-    markdownEditorRenderMock(props);
-    return <div data-testid="markdown-editor" />;
-  },
-}));
-
-vi.mock("../components/InlineEntitySelector", () => ({
-  InlineEntitySelector: () => <button type="button">selector</button>,
-}));
-
-vi.mock("../components/RoutineRunVariablesDialog", () => ({
-  RoutineRunVariablesDialog: () => null,
-  routineRunNeedsConfiguration: () => false,
-}));
-
-vi.mock("../components/RoutineVariablesEditor", () => ({
-  RoutineVariablesEditor: () => null,
-  RoutineVariablesHint: () => null,
-}));
-
-vi.mock("../components/AgentIconPicker", () => ({
-  AgentIcon: () => <span data-testid="agent-icon" />,
-}));
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-
-function createRoutine(overrides: Partial<RoutineListItem>): RoutineListItem {
-  return {
+const mockRoutines: RoutineListItem[] = [
+  {
+    ...baseMockRoutine,
     id: "routine-1",
-    companyId: "company-1",
-    projectId: "project-1",
-    goalId: null,
-    parentIssueId: null,
-    title: "Routine title",
-    description: null,
-    assigneeAgentId: "agent-1",
-    priority: "medium",
-    status: "active",
-    concurrencyPolicy: "coalesce_if_active",
-    catchUpPolicy: "skip_missed",
-    variables: [],
-    latestRevisionId: null,
-    latestRevisionNumber: 1,
-    createdByAgentId: null,
-    createdByUserId: null,
-    updatedByAgentId: null,
-    updatedByUserId: null,
-    lastTriggeredAt: null,
-    lastEnqueuedAt: null,
-    createdAt: new Date("2026-04-01T00:00:00.000Z"),
-    updatedAt: new Date("2026-04-01T00:00:00.000Z"),
-    triggers: [],
-    lastRun: null,
-    activeIssue: null,
-    ...overrides,
-  };
-}
+    projectId: "proj-1",
+    title: "Daily check",
+    description: "Short title routine",
+    responsibleUserId: "user-1",
+    folderId: "folder-eng",
+  },
+  {
+    ...baseMockRoutine,
+    id: "routine-2",
+    projectId: "proj-1",
+    title: "Weekly production reliability review and incident postmortem rollup across services",
+    description: "Very long title routine",
+    responsibleUserId: "user-1",
+    folderId: "folder-ops",
+  },
+  {
+    ...baseMockRoutine,
+    id: "routine-3",
+    projectId: null,
+    title: "Unfiled cleanup",
+    description: "Unfiled routine",
+    responsibleUserId: null,
+    folderId: null,
+  },
+];
 
-function createIssue(overrides: Partial<Issue> = {}): Issue {
-  return {
-    id: "issue-1",
-    identifier: "PAP-1000",
-    companyId: "company-1",
-    projectId: "project-1",
-    projectWorkspaceId: null,
-    goalId: null,
-    parentId: null,
-    title: "Routine execution issue",
-    description: null,
-    status: "todo",
-    priority: "medium",
-    assigneeAgentId: "agent-1",
-    assigneeUserId: null,
-    createdByAgentId: null,
-    createdByUserId: null,
-    issueNumber: 1000,
-    originKind: "routine_execution",
-    originId: "routine-1",
-    originRunId: null,
-    requestDepth: 0,
-    billingCode: null,
-    assigneeAdapterOverrides: null,
-    executionWorkspaceId: null,
-    executionWorkspacePreference: null,
-    executionWorkspaceSettings: null,
-    checkoutRunId: null,
-    executionRunId: null,
-    executionAgentNameKey: null,
-    executionLockedAt: null,
-    startedAt: null,
-    completedAt: null,
-    cancelledAt: null,
-    hiddenAt: null,
-    createdAt: new Date("2026-04-01T00:00:00.000Z"),
-    updatedAt: new Date("2026-04-01T00:00:00.000Z"),
-    labels: [],
-    labelIds: [],
-    myLastTouchAt: null,
-    lastExternalCommentAt: null,
-    lastActivityAt: new Date("2026-04-01T00:00:00.000Z"),
-    isUnreadForMe: false,
-    ...overrides,
-    workMode: overrides.workMode ?? "standard",
-  };
-}
-
-async function flush() {
-  await Promise.resolve();
-  await Promise.resolve();
-  await new Promise((resolve) => window.setTimeout(resolve, 0));
-}
-
-describe("Routines page", () => {
+describe("Routines grouped table and collapsible folders sidebar", () => {
   let container: HTMLDivElement;
+  let root: Root;
+  let client: QueryClient;
 
   beforeEach(() => {
+    localStorage.clear();
     container = document.createElement("div");
     document.body.appendChild(container);
-    currentSearch = "";
-    navigateMock.mockReset();
-    routinesListMock.mockReset();
-    issuesListMock.mockReset();
-    markdownEditorRenderMock.mockClear();
-    issuesListRenderMock.mockClear();
-    localStorage.clear();
+    root = createRoot(container);
+    client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    client.setQueryData(queryKeys.auth.session, { user: { id: "user-1" } });
+
+    vi.mocked(routinesApi.list).mockResolvedValue(mockRoutines);
+    vi.mocked(foldersApi.list).mockResolvedValue(mockFolders);
+    vi.mocked(agentsApi.list).mockResolvedValue([
+      { id: "agent-1", name: "Ops Bot" } as never,
+    ]);
+    vi.mocked(projectsApi.list).mockResolvedValue([
+      { id: "proj-1", name: "Core", color: null } as never,
+    ]);
+    vi.mocked(accessApi.listUserDirectory).mockResolvedValue({
+      users: [{ principalId: "user-1", status: "active", user: { name: "Dotta", email: "dotta@example.test", image: null } }],
+    } as never);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    client.clear();
     container.remove();
-    document.body.innerHTML = "";
+    vi.clearAllMocks();
   });
 
-  it("groups routines by project using project names for the section labels", () => {
-    const groups = buildRoutineGroups(
-      [
-        createRoutine({ id: "routine-1", title: "Morning sync", projectId: "project-1" }),
-        createRoutine({ id: "routine-2", title: "Weekly digest", projectId: "project-2", assigneeAgentId: "agent-2" }),
-      ],
-      "project",
-      new Map([
-        ["project-1", { name: "Project Alpha" }],
-        ["project-2", { name: "Project Beta" }],
-      ]),
-      new Map([
-        ["agent-1", { name: "Agent One" }],
-        ["agent-2", { name: "Agent Two" }],
-      ]),
+  async function renderPage(initialEntry = "/routines") {
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={[initialEntry]}>
+            <Routines />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+    await vi.waitFor(() => {
+      expect(container.querySelector('[role="table"]')).not.toBeNull();
+    });
+  }
+
+  it("renders grouped routines in a single aligned table with one horizontal scroller and one header row", async () => {
+    await renderPage();
+
+    const tables = container.querySelectorAll('[role="table"]');
+    expect(tables).toHaveLength(1);
+
+    const scrollers = container.querySelectorAll(".overflow-x-auto");
+    expect(scrollers).toHaveLength(1);
+
+    const routineHeaders = Array.from(container.querySelectorAll('[role="columnheader"]')).filter(
+      (el) => el.textContent === "Routine",
+    );
+    expect(routineHeaders).toHaveLength(1);
+
+    const sectionLabels = Array.from(container.querySelectorAll("[data-routine-section-label]")).map(
+      (el) => el.textContent,
+    );
+    expect(sectionLabels).toEqual(["Engineering", "Operations", "Unfiled"]);
+
+    const gridRows = Array.from(container.querySelectorAll<HTMLElement>(".routine-table-grid"));
+    expect(gridRows.length).toBe(4); // 1 header + 3 routines
+    const template = gridRows[0]!.style.gridTemplateColumns;
+    expect(template).toContain("minmax(var(--routine-title-min), 1fr)");
+    for (const row of gridRows) {
+      expect(row.style.gridTemplateColumns).toBe(template);
+    }
+
+    const tableEl = tables[0] as HTMLElement;
+    expect(tableEl.style.minWidth).toContain("var(--routine-title-min)");
+
+    // Collapsing one folder group hides only its routine row
+    const engLabel = Array.from(tableEl.querySelectorAll("[data-routine-section-label]")).find(
+      (el) => el.textContent === "Engineering",
+    );
+    const engTrigger = engLabel?.closest("button");
+    expect(engTrigger).toBeTruthy();
+    await act(async () => {
+      engTrigger!.click();
+    });
+    expect(tableEl.textContent).not.toContain("Daily check");
+    expect(tableEl.textContent).toContain("Unfiled cleanup");
+  });
+
+  it("allows collapsing and re-expanding the folders sidebar and persists the preference", async () => {
+    await renderPage();
+
+    expect(container.querySelector('nav[aria-label="routines folders"]')).not.toBeNull();
+
+    const collapseButton = container.querySelector<HTMLButtonElement>('button[aria-label="Collapse folders"]');
+    expect(collapseButton).not.toBeNull();
+
+    await act(async () => {
+      collapseButton!.click();
+    });
+
+    expect(container.querySelector('nav[aria-label="routines folders"]')).toBeNull();
+    const stored = JSON.parse(localStorage.getItem(routineViewStorageKey("company-1", "user-1")) ?? "{}");
+    expect(stored.folderRailCollapsed).toBe(true);
+
+    const showButton = container.querySelector<HTMLButtonElement>('button[aria-label="Show folders"]');
+    expect(showButton).not.toBeNull();
+    expect(showButton!.getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => {
+      showButton!.click();
+    });
+
+    expect(container.querySelector('nav[aria-label="routines folders"]')).not.toBeNull();
+    const storedAfterExpand = JSON.parse(localStorage.getItem(routineViewStorageKey("company-1", "user-1")) ?? "{}");
+    expect(storedAfterExpand.folderRailCollapsed).toBe(false);
+  });
+
+  it("requests view=list and preserves prefix invalidation on queryKeys.routines.list(companyId)", async () => {
+    await renderPage();
+
+    expect(routinesApi.list).toHaveBeenCalledTimes(1);
+    expect(routinesApi.list).toHaveBeenCalledWith("company-1", { view: "list" });
+
+    // Prefix invalidation against queryKeys.routines.list("company-1") refreshes the view=list query
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.routines.list("company-1") });
+    });
+
+    await vi.waitFor(() => {
+      expect(routinesApi.list).toHaveBeenCalledTimes(2);
+    });
+    expect(routinesApi.list).toHaveBeenLastCalledWith("company-1", { view: "list" });
+  });
+
+  it("preserves description-only search via server q= query while keeping view=list projection", async () => {
+    const slimRoutines = mockRoutines.map((routine) => ({ ...routine, description: null }));
+    vi.mocked(routinesApi.list).mockImplementation(async (_companyId, filters) => {
+      if (filters?.q === "runbook-secret") return [slimRoutines[0]!];
+      return slimRoutines;
+    });
+
+    await renderPage("/routines?q=runbook-secret");
+
+    await vi.waitFor(() => {
+      expect(routinesApi.list).toHaveBeenCalledWith("company-1", { view: "list", q: "runbook-secret" });
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("Daily check");
+    });
+    expect(container.textContent).not.toContain("Unfiled cleanup");
+  });
+
+  it("shows an inline retry error when server routine search fails", async () => {
+    const slimRoutines = mockRoutines.map((routine) => ({ ...routine, description: null }));
+    vi.mocked(routinesApi.list).mockImplementation(async (_companyId, filters) => {
+      if (filters?.q) throw new Error("search backend unavailable");
+      return slimRoutines;
+    });
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/routines?q=runbook-secret"]}>
+            <Routines />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("search backend unavailable");
+      expect(container.textContent).toContain("Retry");
+    });
+  });
+
+  it("merges server search matches linearly across hundreds of routines", () => {
+    const COUNT = 300;
+    const largeRoutines: RoutineListItem[] = Array.from({ length: COUNT }, (_, index) => ({
+      ...baseMockRoutine,
+      id: `routine-${index}`,
+      projectId: "proj-1",
+      title: index % 2 === 0 ? `Routine ${index}` : `Weekly digest ${index}`,
+      description: null,
+      responsibleUserId: "user-1",
+      folderId: index % 2 === 0 ? "folder-eng" : "folder-ops",
+    }));
+    const serverMatches = largeRoutines.filter((_, index) => index % 3 === 0);
+    let idReads = 0;
+    const trackedRoutines = largeRoutines.map(
+      (routine) =>
+        new Proxy(routine, {
+          get(target, prop, receiver) {
+            if (prop === "id") idReads += 1;
+            return Reflect.get(target, prop, receiver);
+          },
+        }),
     );
 
-    expect(groups.map((group) => group.label)).toEqual(["Project Alpha", "Project Beta"]);
-    expect(groups[0]?.items.map((item) => item.title)).toEqual(["Morning sync"]);
-    expect(groups[1]?.items.map((item) => item.title)).toEqual(["Weekly digest"]);
-  });
-
-  it("sorts routines by selected field and direction without mutating the source list", () => {
-    const routines = [
-      createRoutine({
-        id: "routine-1",
-        title: "Weekly digest",
-        createdAt: new Date("2026-04-01T00:00:00.000Z"),
-        updatedAt: new Date("2026-04-03T00:00:00.000Z"),
-        lastRun: {
-          id: "run-1",
-          companyId: "company-1",
-          routineId: "routine-1",
-          triggerId: null,
-          source: "manual",
-          status: "succeeded",
-          triggeredAt: new Date("2026-04-02T00:00:00.000Z"),
-          idempotencyKey: null,
-          triggerPayload: null,
-          dispatchFingerprint: null,
-          linkedIssueId: null,
-          coalescedIntoRunId: null,
-          failureReason: null,
-          completedAt: null,
-          createdAt: new Date("2026-04-02T00:00:00.000Z"),
-          updatedAt: new Date("2026-04-02T00:00:00.000Z"),
-          linkedIssue: null,
-          trigger: null,
-        },
-      }),
-      createRoutine({
-        id: "routine-2",
-        title: "Morning sync",
-        createdAt: new Date("2026-04-02T00:00:00.000Z"),
-        updatedAt: new Date("2026-04-04T00:00:00.000Z"),
-        lastRun: null,
-      }),
-    ];
-
-    expect(sortRoutines(routines, "title", "asc").map((routine) => routine.title)).toEqual([
-      "Morning sync",
-      "Weekly digest",
-    ]);
-    expect(sortRoutines(routines, "updated", "desc").map((routine) => routine.id)).toEqual([
-      "routine-2",
-      "routine-1",
-    ]);
-    expect(sortRoutines(routines, "lastRun", "desc").map((routine) => routine.id)).toEqual([
-      "routine-1",
-      "routine-2",
-    ]);
-    expect(routines.map((routine) => routine.id)).toEqual(["routine-1", "routine-2"]);
-  });
-
-  it("renders the routines sort control before the group control", async () => {
-    routinesListMock.mockResolvedValue([]);
-    issuesListMock.mockResolvedValue([]);
-
-    const root = createRoot(container);
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false },
-      },
-    });
-
-    await act(async () => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <Routines />
-        </QueryClientProvider>,
-      );
-      await flush();
-    });
-
-    let sortButton = container.querySelector<HTMLButtonElement>('button[title="Sort"]');
-    let groupButton = container.querySelector<HTMLButtonElement>('button[title="Group"]');
-    for (let attempts = 0; attempts < 5 && (!sortButton || !groupButton); attempts += 1) {
-      await act(async () => {
-        await flush();
-      });
-      sortButton = container.querySelector<HTMLButtonElement>('button[title="Sort"]');
-      groupButton = container.querySelector<HTMLButtonElement>('button[title="Group"]');
-    }
-
-    expect(sortButton).not.toBeNull();
-    expect(groupButton).not.toBeNull();
-    expect(sortButton!.compareDocumentPosition(groupButton!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-    await act(async () => {
-      root.unmount();
-    });
-  });
-
-  it("defaults the routines list to project groups sorted by title", async () => {
-    routinesListMock.mockResolvedValue([
-      createRoutine({ id: "routine-1", title: "Weekly digest", projectId: "project-1" }),
-      createRoutine({ id: "routine-2", title: "Morning sync", projectId: "project-1" }),
-      createRoutine({ id: "routine-3", title: "Agent review", projectId: "project-2" }),
-    ]);
-    issuesListMock.mockResolvedValue([]);
-
-    const root = createRoot(container);
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false },
-      },
-    });
-
-    await act(async () => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <Routines />
-        </QueryClientProvider>,
-      );
-      await flush();
-    });
-
-    for (let attempts = 0; attempts < 5 && !container.textContent?.includes("Project Alpha"); attempts += 1) {
-      await act(async () => {
-        await flush();
-      });
-    }
-
-    const text = container.textContent ?? "";
-    expect(text.indexOf("Project Alpha")).toBeLessThan(text.indexOf("Project Beta"));
-    expect(text.indexOf("Morning sync")).toBeLessThan(text.indexOf("Weekly digest"));
-    expect(text.indexOf("Project Alpha")).toBeLessThan(text.indexOf("Morning sync"));
-    expect(text.indexOf("Weekly digest")).toBeLessThan(text.indexOf("Project Beta"));
-
-    await act(async () => {
-      root.unmount();
-    });
-  });
-
-  it("hides archived routines from the routines list", async () => {
-    routinesListMock.mockResolvedValue([
-      createRoutine({ id: "routine-1", title: "Morning sync", status: "active" }),
-      createRoutine({ id: "routine-2", title: "Archived cleanup", status: "archived" }),
-    ]);
-    issuesListMock.mockResolvedValue([]);
-
-    const root = createRoot(container);
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false },
-      },
-    });
-
-    await act(async () => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <Routines />
-        </QueryClientProvider>,
-      );
-      await flush();
-    });
-
-    for (let attempts = 0; attempts < 5 && !container.textContent?.includes("Morning sync"); attempts += 1) {
-      await act(async () => {
-        await flush();
-      });
-    }
-
-    const text = container.textContent ?? "";
-    expect(text).toContain("1 routine");
-    expect(text).toContain("Morning sync");
-    expect(text).not.toContain("Archived cleanup");
-
-    await act(async () => {
-      root.unmount();
-    });
-  });
-
-  it("shows an outlined row-level run now button on the routines table", async () => {
-    routinesListMock.mockResolvedValue([createRoutine({ id: "routine-1", title: "Morning sync" })]);
-    issuesListMock.mockResolvedValue([]);
-
-    const root = createRoot(container);
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false },
-      },
-    });
-
-    await act(async () => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <Routines />
-        </QueryClientProvider>,
-      );
-      await flush();
-    });
-
-    let runNowButton = Array.from(container.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("Run now"),
+    const result = mergeRoutineSearchRows(
+      trackedRoutines,
+      serverMatches,
+      { ...defaultRoutineView, query: "weekly operations" },
+      mockFolders,
+      "all",
     );
-    for (let attempts = 0; attempts < 5 && !runNowButton; attempts += 1) {
-      await act(async () => {
-        await flush();
-      });
-      runNowButton = Array.from(container.querySelectorAll("button")).find((button) =>
-        button.textContent?.includes("Run now"),
-      );
-    }
 
-    expect(runNowButton).toBeTruthy();
-    expect(runNowButton?.getAttribute("data-variant")).toBe("outline");
-
-    await act(async () => {
-      root.unmount();
-    });
-  });
-
-  it("passes company mention options to the routine description editor", async () => {
-    routinesListMock.mockResolvedValue([]);
-    issuesListMock.mockResolvedValue([]);
-
-    const root = createRoot(container);
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false },
-      },
-    });
-
-    await act(async () => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <Routines />
-        </QueryClientProvider>,
-      );
-      await flush();
-    });
-
-    let createButton = Array.from(container.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("Create routine"),
-    );
-    for (let attempts = 0; attempts < 5 && !createButton; attempts += 1) {
-      await act(async () => {
-        await flush();
-      });
-      createButton = Array.from(container.querySelectorAll("button")).find((button) =>
-        button.textContent?.includes("Create routine"),
-      );
-    }
-
-    expect(createButton).toBeTruthy();
-
-    await act(async () => {
-      createButton?.click();
-      await flush();
-    });
-
-    for (let attempts = 0; attempts < 5; attempts += 1) {
-      const hasMentionOptions = markdownEditorRenderMock.mock.calls.some(([props]) => (props.mentions ?? []).length > 0);
-      if (hasMentionOptions) break;
-      await act(async () => {
-        await flush();
-      });
-    }
-
-    const callsWithMentions = markdownEditorRenderMock.mock.calls
-      .map(([props]) => props.mentions ?? [])
-      .filter((mentions) => mentions.length > 0);
-
-    expect(callsWithMentions.at(-1)?.map((mention) => mention.id)).toEqual([
-      "user:user-1",
-      "agent:agent-1",
-      "agent:agent-2",
-      "project:project-1",
-      "project:project-2",
-    ]);
-
-    await act(async () => {
-      root.unmount();
-    });
-  });
-
-  it("shows recent runs through the issues list scoped to routine execution issues", async () => {
-    currentSearch = "tab=runs";
-    routinesListMock.mockResolvedValue([createRoutine({ id: "routine-1" })]);
-    issuesListMock.mockResolvedValue([
-      createIssue({ id: "issue-1", title: "Routine execution A" }),
-      createIssue({ id: "issue-2", title: "Routine execution B", identifier: "PAP-1001", issueNumber: 1001 }),
-    ]);
-
-    const root = createRoot(container);
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false },
-      },
-    });
-
-    await act(async () => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <Routines />
-        </QueryClientProvider>,
-      );
-      await flush();
-    });
-
-    for (let attempts = 0; attempts < 5 && issuesListMock.mock.calls.length === 0; attempts += 1) {
-      await act(async () => {
-        await flush();
-      });
-    }
-
-    expect(issuesListMock).toHaveBeenCalledWith("company-1", { originKind: "routine_execution" });
-
-    await act(async () => {
-      root.unmount();
-    });
+    expect(result.sortedRoutines).toHaveLength(serverMatches.length);
+    // Linear work budget: bounded small constant factor of COUNT
+    expect(idReads).toBeLessThanOrEqual(COUNT * 4);
   });
 });

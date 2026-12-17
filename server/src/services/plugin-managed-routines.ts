@@ -49,6 +49,8 @@ function buildRoutineDefaults(declaration: PluginManagedRoutineDeclaration) {
     priority: declaration.priority ?? "medium",
     concurrencyPolicy: declaration.concurrencyPolicy ?? "coalesce_if_active",
     catchUpPolicy: declaration.catchUpPolicy ?? "skip_missed",
+    activityGatePolicy: declaration.activityGatePolicy ?? "always",
+    activityGateScope: declaration.activityGateScope ?? "company",
     variables: declaration.variables ?? [],
     triggers: declaration.triggers ?? [],
     issueTemplate: declaration.issueTemplate ?? null,
@@ -346,7 +348,7 @@ export function pluginManagedRoutineService(
     if (existingCount > 0) return;
 
     for (const trigger of triggers) {
-      await routinesSvc.createTrigger(routineId, triggerInput(trigger), { agentId: null, userId: null });
+      await routinesSvc.createTrigger(routineId, triggerInput(trigger), { agentId: null, userId: null, requester: null });
     }
   }
 
@@ -370,6 +372,8 @@ export function pluginManagedRoutineService(
       status: declaration.status ?? (refs.assigneeAgentId ? "active" : "paused"),
       concurrencyPolicy: declaration.concurrencyPolicy ?? "coalesce_if_active",
       catchUpPolicy: declaration.catchUpPolicy ?? "skip_missed",
+      activityGatePolicy: declaration.activityGatePolicy ?? "always",
+      activityGateScope: declaration.activityGateScope ?? "company",
       variables: declaration.variables ?? [],
     }, { agentId: null, userId: null });
     await upsertBinding(companyId, declaration, created.id);
@@ -430,6 +434,8 @@ export function pluginManagedRoutineService(
       status: declaration.status ?? (refs.assigneeAgentId ? "active" : "paused"),
       concurrencyPolicy: declaration.concurrencyPolicy ?? "coalesce_if_active",
       catchUpPolicy: declaration.catchUpPolicy ?? "skip_missed",
+      activityGatePolicy: declaration.activityGatePolicy ?? "always",
+      activityGateScope: declaration.activityGateScope ?? "company",
       variables: declaration.variables ?? [],
     }, { agentId: null, userId: null });
     if (!updated) throw notFound("Managed routine not found");

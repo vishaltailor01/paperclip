@@ -7,6 +7,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { uiRefresh } from "@/lib/ui-refresh";
+import { DEVICE_STORAGE_KEYS } from "@/lib/device-storage";
 
 type Theme = "light" | "dark";
 
@@ -16,9 +18,8 @@ interface ThemeContextValue {
   toggleTheme: () => void;
 }
 
-const THEME_STORAGE_KEY = "paperclip.theme";
-const DARK_THEME_COLOR = "#18181b";
-const LIGHT_THEME_COLOR = "#ffffff";
+const THEME_STORAGE_KEY = DEVICE_STORAGE_KEYS.theme;
+let themeFrame: number | undefined;
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
 function resolveThemeFromDocument(): Theme {
@@ -26,37 +27,75 @@ function resolveThemeFromDocument(): Theme {
   return document.documentElement.classList.contains("dark") ? "dark" : "light";
 }
 
+function hasStoredTheme(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return stored === "light" || stored === "dark";
+  } catch {
+    return false;
+  }
+}
+
 function applyTheme(theme: Theme) {
   if (typeof document === "undefined") return;
   const isDark = theme === "dark";
   const root = document.documentElement;
+  if (uiRefresh && root.classList.contains("dark") !== isDark && typeof requestAnimationFrame === "function") {
+    root.dataset.themeSwitching = "";
+    if (themeFrame !== undefined) cancelAnimationFrame(themeFrame);
+    themeFrame = requestAnimationFrame(() => {
+      themeFrame = requestAnimationFrame(() => { delete root.dataset.themeSwitching; });
+    });
+  }
   root.classList.toggle("dark", isDark);
   root.style.colorScheme = isDark ? "dark" : "light";
   const themeColorMeta = document.querySelector('meta[name="theme-color"]');
   if (themeColorMeta instanceof HTMLMetaElement) {
-    themeColorMeta.setAttribute("content", isDark ? DARK_THEME_COLOR : LIGHT_THEME_COLOR);
+    const paper = uiRefresh ? getComputedStyle(root).getPropertyValue("--background").trim() : (isDark ? "#18181b" : "#ffffff");
+    if (paper) themeColorMeta.setAttribute("content", paper);
   }
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => resolveThemeFromDocument());
+  // Track whether the user has explicitly chosen a theme. If false, the
+  // theme is being derived from the OS `prefers-color-scheme` and should
+  // follow OS-level changes mid-session without being persisted.
+  const [hasExplicitChoice, setHasExplicitChoice] = useState<boolean>(() => hasStoredTheme());
 
   const setTheme = useCallback((nextTheme: Theme) => {
+    setHasExplicitChoice(true);
     setThemeState(nextTheme);
   }, []);
 
   const toggleTheme = useCallback(() => {
+    setHasExplicitChoice(true);
     setThemeState((current) => (current === "dark" ? "light" : "dark"));
   }, []);
 
   useEffect(() => {
     applyTheme(theme);
+    if (!hasExplicitChoice) return;
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
       // Ignore local storage write failures in restricted environments.
     }
-  }, [theme]);
+  }, [theme, hasExplicitChoice]);
+
+  // When the user has not made an explicit choice, follow OS-level
+  // `prefers-color-scheme` changes so the UI flips alongside the OS theme.
+  useEffect(() => {
+    if (hasExplicitChoice) return;
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const handleChange = (event: MediaQueryListEvent) => {
+      setThemeState(event.matches ? "dark" : "light");
+    };
+    media.addEventListener("change", handleChange);
+    return () => media.removeEventListener("change", handleChange);
+  }, [hasExplicitChoice]);
 
   const value = useMemo(
     () => ({
@@ -80,4 +119,12 @@ export function useTheme() {
     throw new Error("useTheme must be used within ThemeProvider");
   }
   return context;
+}
+
+/**
+ * The current theme, re-rendering on change. Outside a ThemeProvider (tests,
+ * isolated stories) it falls back to the document's class.
+ */
+export function useResolvedTheme(): Theme {
+  return useContext(ThemeContext)?.theme ?? resolveThemeFromDocument();
 }

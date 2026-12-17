@@ -2,36 +2,75 @@ import type {
   CreateDocumentAnnotationCommentRequest,
   CreateDocumentAnnotationThreadRequest,
   DocumentAnnotationComment,
+  DocumentAnnotationCommentReactionName,
   DocumentAnnotationThread,
   DocumentAnnotationThreadStatus,
   DocumentAnnotationThreadWithComments,
   UpdateDocumentAnnotationThreadRequest,
 } from "@paperclipai/shared";
-import { api } from "./client";
+import { api, type RequestOptions } from "./client";
 
 export type DocumentAnnotationListFilter = "open" | "resolved" | "all";
+
+export interface DocumentAnnotationListOptions extends RequestOptions {
+  status?: DocumentAnnotationListFilter;
+  includeComments?: boolean;
+}
+
+export type DocumentAnnotationTarget =
+  | { kind: "issue"; issueId: string; documentKey: string }
+  | { kind: "routine"; routineId: string; documentKey: "description" };
+
+function issueTarget(issueId: string, documentKey: string): DocumentAnnotationTarget {
+  return { kind: "issue", issueId, documentKey };
+}
+
+function targetBasePath(target: DocumentAnnotationTarget) {
+  if (target.kind === "routine") {
+    return `/routines/${target.routineId}/description/annotations`;
+  }
+  return `/issues/${target.issueId}/documents/${encodeURIComponent(target.documentKey)}/annotations`;
+}
 
 export const documentAnnotationsApi = {
   list: (
     issueId: string,
     key: string,
-    options: { status?: DocumentAnnotationListFilter; includeComments?: boolean } = {},
+    options: DocumentAnnotationListOptions = {},
+    requestOptions?: RequestOptions,
+  ) => documentAnnotationsApi.listForTarget(issueTarget(issueId, key), options, requestOptions),
+  listForTarget: (
+    target: DocumentAnnotationTarget,
+    options: DocumentAnnotationListOptions = {},
+    requestOptions?: RequestOptions,
   ) => {
+    const { status, includeComments, ...inlineRequestOptions } = options;
     const params = new URLSearchParams();
-    if (options.status) params.set("status", options.status);
-    if (options.includeComments) params.set("includeComments", "true");
+    if (status) params.set("status", status);
+    if (includeComments) params.set("includeComments", "true");
     const qs = params.toString();
-    return api.get<DocumentAnnotationThreadWithComments[]>(
-      `/issues/${issueId}/documents/${encodeURIComponent(key)}/annotations${qs ? `?${qs}` : ""}`,
-    );
+    const url = `${targetBasePath(target)}${qs ? `?${qs}` : ""}`;
+    const mergedOptions: RequestOptions | undefined =
+      requestOptions || Object.keys(inlineRequestOptions).length > 0
+        ? { ...inlineRequestOptions, ...requestOptions }
+        : undefined;
+    return mergedOptions
+      ? api.get<DocumentAnnotationThreadWithComments[]>(url, mergedOptions)
+      : api.get<DocumentAnnotationThreadWithComments[]>(url);
   },
-  get: (issueId: string, key: string, threadId: string) =>
-    api.get<DocumentAnnotationThreadWithComments>(
-      `/issues/${issueId}/documents/${encodeURIComponent(key)}/annotations/${threadId}`,
-    ),
+  get: (issueId: string, key: string, threadId: string, options?: RequestOptions) =>
+    documentAnnotationsApi.getForTarget(issueTarget(issueId, key), threadId, options),
+  getForTarget: (target: DocumentAnnotationTarget, threadId: string, options?: RequestOptions) => {
+    const url = `${targetBasePath(target)}/${threadId}`;
+    return options
+      ? api.get<DocumentAnnotationThreadWithComments>(url, options)
+      : api.get<DocumentAnnotationThreadWithComments>(url);
+  },
   create: (issueId: string, key: string, data: CreateDocumentAnnotationThreadRequest) =>
+    documentAnnotationsApi.createForTarget(issueTarget(issueId, key), data),
+  createForTarget: (target: DocumentAnnotationTarget, data: CreateDocumentAnnotationThreadRequest) =>
     api.post<DocumentAnnotationThreadWithComments>(
-      `/issues/${issueId}/documents/${encodeURIComponent(key)}/annotations`,
+      targetBasePath(target),
       data,
     ),
   addComment: (
@@ -39,20 +78,42 @@ export const documentAnnotationsApi = {
     key: string,
     threadId: string,
     data: CreateDocumentAnnotationCommentRequest,
+  ) => documentAnnotationsApi.addCommentForTarget(issueTarget(issueId, key), threadId, data),
+  addCommentForTarget: (
+    target: DocumentAnnotationTarget,
+    threadId: string,
+    data: CreateDocumentAnnotationCommentRequest,
   ) =>
     api.post<DocumentAnnotationComment>(
-      `/issues/${issueId}/documents/${encodeURIComponent(key)}/annotations/${threadId}/comments`,
+      `${targetBasePath(target)}/${threadId}/comments`,
       data,
     ),
+  setReactionForTarget: (
+    target: DocumentAnnotationTarget,
+    threadId: string,
+    commentId: string,
+    reaction: DocumentAnnotationCommentReactionName,
+    present: boolean,
+  ) => {
+    const path = `${targetBasePath(target)}/${threadId}/comments/${commentId}/reactions/${reaction}`;
+    return present
+      ? api.put<DocumentAnnotationComment>(path, {})
+      : api.delete<DocumentAnnotationComment>(path);
+  },
   updateStatus: (
     issueId: string,
     key: string,
     threadId: string,
     status: DocumentAnnotationThreadStatus,
+  ) => documentAnnotationsApi.updateStatusForTarget(issueTarget(issueId, key), threadId, status),
+  updateStatusForTarget: (
+    target: DocumentAnnotationTarget,
+    threadId: string,
+    status: DocumentAnnotationThreadStatus,
   ) => {
     const payload: UpdateDocumentAnnotationThreadRequest = { status };
     return api.patch<DocumentAnnotationThread>(
-      `/issues/${issueId}/documents/${encodeURIComponent(key)}/annotations/${threadId}`,
+      `${targetBasePath(target)}/${threadId}`,
       payload,
     );
   },

@@ -1,8 +1,10 @@
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, lte, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { agents, approvals, companies, costEvents, heartbeatRuns, issues } from "@paperclipai/db";
 import { notFound } from "../errors.js";
 import { budgetService } from "./budgets.js";
+import { executionIssueCondition } from "./issue-visibility.js";
+import { retryIdempotentDatabaseOperation } from "../database-retry.js";
 
 const DASHBOARD_RUN_ACTIVITY_DAYS = 14;
 
@@ -26,31 +28,93 @@ export function dashboardService(db: Db) {
   const budgets = budgetService(db);
   return {
     summary: async (companyId: string) => {
-      const company = await db
+      // This lookup only reads the company row. Rebuild it after a transient
+      // disconnect; do not replay the later summary or budget workflows.
+      const company = await retryIdempotentDatabaseOperation(() => db
         .select()
         .from(companies)
         .where(eq(companies.id, companyId))
-        .then((rows) => rows[0] ?? null);
+        .then((rows) => rows[0] ?? null));
 
       if (!company) throw notFound("Company not found");
 
-      const agentRows = await db
-        .select({ status: agents.status, count: sql<number>`count(*)` })
-        .from(agents)
-        .where(eq(agents.companyId, companyId))
-        .groupBy(agents.status);
+      const now = new Date();
+      const monthStart = getUtcMonthStart(now);
+      const runActivityDays = getRecentUtcDateKeys(now, DASHBOARD_RUN_ACTIVITY_DAYS);
+      const runActivityStart = new Date(`${runActivityDays[0]}T00:00:00.000Z`);
 
-      const taskRows = await db
-        .select({ status: issues.status, count: sql<number>`count(*)` })
-        .from(issues)
-        .where(eq(issues.companyId, companyId))
-        .groupBy(issues.status);
-
-      const pendingApprovals = await db
-        .select({ count: sql<number>`count(*)` })
-        .from(approvals)
-        .where(and(eq(approvals.companyId, companyId), eq(approvals.status, "pending")))
-        .then((rows) => Number(rows[0]?.count ?? 0));
+      const [
+        agentRows,
+        taskRows,
+        pendingApprovals,
+        [{ monthSpend }],
+        runActivityRows,
+        budgetCounts,
+      ] = await Promise.all([
+        retryIdempotentDatabaseOperation(() => db
+          .select({ status: agents.status, count: sql<number>`count(*)` })
+          .from(agents)
+          .where(eq(agents.companyId, companyId))
+          .groupBy(agents.status)),
+        retryIdempotentDatabaseOperation(() => db
+          .select({ status: issues.status, count: sql<number>`count(*)` })
+          .from(issues)
+          .where(and(eq(issues.companyId, companyId), executionIssueCondition()))
+          .groupBy(issues.status)),
+        retryIdempotentDatabaseOperation(() => db
+          .select({ count: sql<number>`count(*)` })
+          .from(approvals)
+          .where(and(eq(approvals.companyId, companyId), eq(approvals.status, "pending")))
+          .then((rows) => Number(rows[0]?.count ?? 0))),
+        retryIdempotentDatabaseOperation(() => db
+          .select({
+            monthSpend: sql<number>`coalesce(sum(${costEvents.costCents}), 0)::double precision`,
+          })
+          .from(costEvents)
+          .where(
+            and(
+              eq(costEvents.companyId, companyId),
+              gte(costEvents.occurredAt, monthStart),
+              lte(costEvents.occurredAt, now),
+            ),
+          )),
+        retryIdempotentDatabaseOperation(() => db.execute(sql`
+          WITH RECURSIVE
+            window_runs AS MATERIALIZED (
+              SELECT id, created_at, status, error_code, retry_of_run_id
+              FROM ${heartbeatRuns}
+              WHERE company_id = ${companyId}
+                AND created_at >= ${runActivityStart.toISOString()}::timestamptz
+            ),
+            recovered_runs(id) AS (
+              SELECT retry_of_run_id
+              FROM window_runs
+              WHERE status = 'succeeded'
+                AND retry_of_run_id IS NOT NULL
+              UNION
+              SELECT wr.retry_of_run_id
+              FROM recovered_runs rr
+              JOIN window_runs wr ON wr.id = rr.id
+              WHERE wr.retry_of_run_id IS NOT NULL
+            )
+          SELECT
+            to_char(run.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS date,
+            run.status AS status,
+            run.error_code AS error_code,
+            (rr.id IS NOT NULL) AS recovered,
+            count(*)::double precision AS count
+          FROM window_runs AS run
+          LEFT JOIN recovered_runs AS rr ON rr.id = run.id
+          GROUP BY 1, 2, 3, 4
+        `)) as unknown as Promise<Iterable<{
+          date: string;
+          status: string;
+          error_code: string | null;
+          recovered: boolean | string;
+          count: number | string;
+        }>>,
+        budgets.dashboardCounts(companyId),
+      ]);
 
       const agentCounts: Record<string, number> = {
         active: 0,
@@ -60,7 +124,6 @@ export function dashboardService(db: Db) {
       };
       for (const row of agentRows) {
         const count = Number(row.count);
-        // "idle" agents are operational — count them as active
         const bucket = row.status === "idle" ? "active" : row.status;
         agentCounts[bucket] = (agentCounts[bucket] ?? 0) + count;
       }
@@ -79,52 +142,48 @@ export function dashboardService(db: Db) {
         if (row.status !== "done" && row.status !== "cancelled") taskCounts.open += count;
       }
 
-      const now = new Date();
-      const monthStart = getUtcMonthStart(now);
-      const runActivityDays = getRecentUtcDateKeys(now, DASHBOARD_RUN_ACTIVITY_DAYS);
-      const runActivityStart = new Date(`${runActivityDays[0]}T00:00:00.000Z`);
-      const [{ monthSpend }] = await db
-        .select({
-          monthSpend: sql<number>`coalesce(sum(${costEvents.costCents}), 0)::double precision`,
-        })
-        .from(costEvents)
-        .where(
-          and(
-            eq(costEvents.companyId, companyId),
-            gte(costEvents.occurredAt, monthStart),
-          ),
-        );
-
       const monthSpendCents = Number(monthSpend);
-      const runActivityDayExpr = sql<string>`to_char(${heartbeatRuns.createdAt} at time zone 'UTC', 'YYYY-MM-DD')`;
-      const runActivityRows = await db
-        .select({
-          date: runActivityDayExpr,
-          status: heartbeatRuns.status,
-          count: sql<number>`count(*)::double precision`,
-        })
-        .from(heartbeatRuns)
-        .where(
-          and(
-            eq(heartbeatRuns.companyId, companyId),
-            gte(heartbeatRuns.createdAt, runActivityStart),
-          ),
-        )
-        .groupBy(runActivityDayExpr, heartbeatRuns.status);
 
       const runActivity = new Map(
         runActivityDays.map((date) => [
           date,
-          { date, succeeded: 0, failed: 0, other: 0, total: 0 },
+          {
+            date,
+            succeeded: 0,
+            failed: 0,
+            recovered: 0,
+            other: 0,
+            total: 0,
+            failedByErrorCode: {} as Record<string, number>,
+          },
         ]),
       );
       for (const row of runActivityRows) {
-        const bucket = runActivity.get(row.date);
+        const bucket = runActivity.get(String(row.date));
         if (!bucket) continue;
         const count = Number(row.count);
-        if (row.status === "succeeded") bucket.succeeded += count;
-        else if (row.status === "failed" || row.status === "timed_out") bucket.failed += count;
-        else bucket.other += count;
+        const status = String(row.status);
+        const recovered = row.recovered === true || row.recovered === "t" || row.recovered === "true";
+        if (status === "succeeded") {
+          bucket.succeeded += count;
+        } else if (
+          status === "failed" ||
+          status === "timed_out" ||
+          (recovered && status === "interrupted")
+        ) {
+          if (recovered) {
+            bucket.recovered += count;
+          } else {
+            bucket.failed += count;
+            const code =
+              typeof row.error_code === "string" && row.error_code.length > 0
+                ? row.error_code
+                : "unknown";
+            bucket.failedByErrorCode[code] = (bucket.failedByErrorCode[code] ?? 0) + count;
+          }
+        } else {
+          bucket.other += count;
+        }
         bucket.total += count;
       }
 
@@ -132,7 +191,6 @@ export function dashboardService(db: Db) {
         company.budgetMonthlyCents > 0
           ? (monthSpendCents / company.budgetMonthlyCents) * 100
           : 0;
-      const budgetOverview = await budgets.overview(companyId);
 
       return {
         companyId,
@@ -150,10 +208,10 @@ export function dashboardService(db: Db) {
         },
         pendingApprovals,
         budgets: {
-          activeIncidents: budgetOverview.activeIncidents.length,
-          pendingApprovals: budgetOverview.pendingApprovalCount,
-          pausedAgents: budgetOverview.pausedAgentCount,
-          pausedProjects: budgetOverview.pausedProjectCount,
+          activeIncidents: budgetCounts.activeIncidents,
+          pendingApprovals: budgetCounts.pendingApprovalCount,
+          pausedAgents: budgetCounts.pausedAgentCount,
+          pausedProjects: budgetCounts.pausedProjectCount,
         },
         runActivity: Array.from(runActivity.values()),
       };
